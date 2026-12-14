@@ -514,7 +514,15 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
     PMBB_ALIGN_JPEG_BLK uint16  TmpSamples_Cr[c_BA];
     // ------------------------------------------------------------------------------------------------
 
-    // # 1. Y optimization
+    // reconstruction of all MCU blocks
+    for (int32 YBlockIdx = 0; YBlockIdx < NumYBlocks; YBlockIdx++)
+    {
+        const int16* CoeffsYBlock = CoeffsQuantScanBlockV[(int32)eCmp::LM] + YBlockIdx * c_BA;
+        uint16* TmpSamplesYBlock = TmpSamples_Y + YBlockIdx * c_BA;
+
+        xInvProcess(TmpSamplesYBlock, CoeffsYBlock, Quantizer_Y);
+    }
+
     xInvProcess(TmpSamples_Cb, CoeffsQuantScanBlockV[(int32)eCmp::CB], Quantizer_Cb);
     xInvProcess(TmpSamples_Cr, CoeffsQuantScanBlockV[(int32)eCmp::CR], Quantizer_Cr);
 
@@ -523,37 +531,31 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
         { TmpSamples_Cr, eCmp::CR }
     };
 
-
     memcpy(OptCoeffsQuantScanBlockV[(int32)eCmp::LM], CoeffsQuantScanBlockV[(int32)eCmp::LM], NumYBlocks * c_BA * sizeof(int16));
 
-    int32 BlockIdx = MCU_Idx * m_SampFactorVer[(int32)eCmp::LM] * m_SampFactorHor[(int32)eCmp::LM];
-    for (int32 V = 0; V < m_SampFactorVer[(int32)eCmp::LM]; V++)
+    for (int32 YBlockInMCU = 0; YBlockInMCU < NumYBlocks; YBlockInMCU++)
     {
-        for (int32 H = 0; H < m_SampFactorHor[(int32)eCmp::LM]; H++)
-        {
-            const int32 CoeffOffset = BlockIdx << c_L2BA;
-            const bool  FirstInSlc = BlockIdx == 0 || (m_RestartInterval > 0 && MCU_Idx % m_RestartInterval == 0);
-            const int32 LastDC_Y = FirstInSlc ? 0 : CoeffsQuantScanV[0][CoeffOffset - c_BA];
+		const int32 BlockIdx = MCU_Idx * NumYBlocks + YBlockInMCU; // global block index in picture
+		const int32 CoeffOffset_Y = BlockIdx << c_L2BA; // first coeff in teh block
 
-            const int32 YBlockInMCU = V * m_SampFactorHor[(int32)eCmp::LM] + H;
+        const bool FirstInSlc_Y = BlockIdx == 0 || (m_RestartInterval > 0 && MCU_Idx % m_RestartInterval == 0);
+        const int32 LastDC_Y = FirstInSlc_Y ? 0 : CoeffsQuantScanV[0][CoeffOffset_Y - c_BA];
 
-            
-            int16* OptCoeffsQuantScanY = OptCoeffsQuantScanBlockV[(int32)eCmp::LM] + YBlockInMCU * c_BA;
+        int16* OptCoeffsQuantScanY = OptCoeffsQuantScanBlockV[(int32)eCmp::LM] + YBlockInMCU * c_BA;
 
-            xCmpCandtParams Params_Y{
-                eCmp::LM,
-                OptCoeffsQuantScanBlockV[(int32)eCmp::LM],
-                YBlockInMCU,
-                LastDC_Y
-             };
 
-            xOptQuantHuffTestCandtsBlockRGB(OptCoeffsQuantScanY, RecSamplesBlockV, SamplesOrgRGB, Params_Y);
+        const xCmpCandtParams Params_Y{
+            eCmp::LM,
+            OptCoeffsQuantScanBlockV[(int32)eCmp::LM],
+            YBlockInMCU,
+            LastDC_Y
+         };
 
-            uint16* TmpSamplesYBlock = TmpSamples_Y + YBlockInMCU * c_BA;
-            xInvProcess(TmpSamplesYBlock, OptCoeffsQuantScanY, Quantizer_Y);
+        xOptQuantHuffTestCandtsBlockRGB(OptCoeffsQuantScanY, RecSamplesBlockV, SamplesOrgRGB, Params_Y, TmpSamples_Y);
 
-            BlockIdx++;
-        }
+        uint16* TmpSamplesYBlock = TmpSamples_Y + YBlockInMCU * c_BA;
+        xInvProcess(TmpSamplesYBlock, OptCoeffsQuantScanY, Quantizer_Y);
+
     }
 
 
@@ -563,7 +565,7 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
     RecSamplesBlockV[0] = { TmpSamples_Y, eCmp::LM }; 
     RecSamplesBlockV[1] = { TmpSamples_Cr, eCmp::CR };
 
-    xOptQuantHuffTestCandtsBlockRGB(OptCoeffsQuantScanBlockV[(int32)eCmp::CB], RecSamplesBlockV, SamplesOrgRGB, Params_Cb);
+    xOptQuantHuffTestCandtsBlockRGB(OptCoeffsQuantScanBlockV[(int32)eCmp::CB], RecSamplesBlockV, SamplesOrgRGB, Params_Cb, TmpSamples_Cb);
 
 
     // # 3. Cr optimization
@@ -574,7 +576,7 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
     RecSamplesBlockV[1] = { TmpSamples_Cb, eCmp::CB };
 
 
-    xOptQuantHuffTestCandtsBlockRGB(OptCoeffsQuantScanBlockV[(int32)eCmp::CR], RecSamplesBlockV, SamplesOrgRGB, Params_Cr);
+    xOptQuantHuffTestCandtsBlockRGB(OptCoeffsQuantScanBlockV[(int32)eCmp::CR], RecSamplesBlockV, SamplesOrgRGB, Params_Cr, TmpSamples_Cr);
 }
 
 
@@ -593,7 +595,7 @@ void xAdvancedEncoder::xInvProcess(uint16* TmpSamples, const int16* CoeffsQuantS
 
 
 
-void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan, const std::pair<const uint16*, eCmp> RecSamplesBlockV[2], const uint16 SamplesOrgRGB[3][4*c_BA], const xCmpCandtParams& Params) {
+void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan, const std::pair<const uint16*, eCmp> RecSamplesBlockV[2], const uint16 SamplesOrgRGB[3][4*c_BA], const xCmpCandtParams& Params, uint16* TmpSamples) {
     const int16* CoeffsQuantScanBlock = Params.CoeffsQuantScanBlockV + Params.NumberBlockInMCU * c_BA;
 
     int32 LastNonZero = xEntropyUtils::findLastNonZero(CoeffsQuantScanBlock);
@@ -606,26 +608,6 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
     const int32 BitsCandtCmp_DC = m_EntropyHuffEst.EstimateBlockDC(CoeffsQuantScanBlock, Params.LastDC, EntropyIdDC);
     const int32 BitsCandtCmp_AC = m_EntropyHuffEst.EstimateBlockAC(CoeffsQuantScanBlock, EntropyIdAC);
     int32 BestBits = BitsCandtCmp_DC + BitsCandtCmp_AC;
-
-    PMBB_ALIGN_JPEG_BLK uint16 TmpSamples[4 * c_BA];
-
-    if (Params.Cmp == eCmp::LM)
-    {
-        const int32 NumYBlocks = m_SampFactorHor[(int32)eCmp::LM] * m_SampFactorVer[(int32)eCmp::LM];
-
-        for (int32 YBlockIdx = 0; YBlockIdx < NumYBlocks; YBlockIdx++)
-        {
-            const int16* CoeffsYBlock = Params.CoeffsQuantScanBlockV + YBlockIdx * c_BA;
-
-            uint16* TmpSamplesYBlock = TmpSamples + YBlockIdx * c_BA;
-
-            xInvProcess(TmpSamplesYBlock, CoeffsYBlock, Quantizer);
-        }
-    }
-    else
-    {
-        xInvProcess(TmpSamples,CoeffsQuantScanBlock,Quantizer);
-    }
 
     uint16* const TmpSamplesTestedBlock = TmpSamples + Params.NumberBlockInMCU * c_BA;
     
