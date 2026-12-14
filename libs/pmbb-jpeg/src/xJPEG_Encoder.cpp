@@ -450,7 +450,15 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
 
 
     //org samples buffer
-    PMBB_ALIGN_JPEG_BLK uint16 SamplesOrgRGB[3][xJPEG_Constants::c_MaxMCU_Area];
+    PMBB_ALIGN_JPEG_BLK uint16 SamplesOrgRGBBuffer[3][xJPEG_Constants::c_MaxMCU_Area];
+
+    uint16* const SamplesOrgRGB[3] =
+    {
+        SamplesOrgRGBBuffer[0],
+        SamplesOrgRGBBuffer[1],
+        SamplesOrgRGBBuffer[2]
+    };
+
 
 
     for (int32 RGBIdx = 0; RGBIdx < m_NumOfComponents; RGBIdx++){
@@ -526,9 +534,11 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
     xInvProcess(TmpSamples_Cb, CoeffsQuantScanBlockV[(int32)eCmp::CB], Quantizer_Cb);
     xInvProcess(TmpSamples_Cr, CoeffsQuantScanBlockV[(int32)eCmp::CR], Quantizer_Cr);
 
-    std::pair<const uint16*, eCmp> RecSamplesBlockV[2] = {
-        { TmpSamples_Cb, eCmp::CB },
-        { TmpSamples_Cr, eCmp::CR }
+    // Reconstructed samples in Y, Cb, Cr order
+    uint16* const SamplesRecYCbCr[3] = {
+        TmpSamples_Y,
+        TmpSamples_Cb,
+        TmpSamples_Cr
     };
 
     for (int32 YBlockInMCU = 0; YBlockInMCU < NumYBlocks; YBlockInMCU++)
@@ -549,22 +559,27 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
             LastDC_Y
          };
 
-        xOptQuantHuffTestCandtsBlockRGB(OptCoeffsQuantScanY, RecSamplesBlockV, SamplesOrgRGB, Params_Y, TmpSamples_Y);
+        xOptQuantHuffTestCandtsBlockRGB(
+            OptCoeffsQuantScanY,
+            SamplesRecYCbCr,
+            SamplesOrgRGB,
+            Params_Y);
     }
 
 
     // # 2. Cb optimization
-    RecSamplesBlockV[0] = { TmpSamples_Y, eCmp::LM }; 
-    RecSamplesBlockV[1] = { TmpSamples_Cr, eCmp::CR };
-
-    xOptQuantHuffTestCandtsBlockRGB(OptCoeffsQuantScanBlockV[(int32)eCmp::CB], RecSamplesBlockV, SamplesOrgRGB, Params_Cb, TmpSamples_Cb);
-
+    xOptQuantHuffTestCandtsBlockRGB(
+        OptCoeffsQuantScanBlockV[(int32)eCmp::CB],
+        SamplesRecYCbCr,
+        SamplesOrgRGB,
+        Params_Cb);
 
     // # 3. Cr optimization
-    RecSamplesBlockV[0] = { TmpSamples_Y, eCmp::LM };
-    RecSamplesBlockV[1] = { TmpSamples_Cb, eCmp::CB };
-
-    xOptQuantHuffTestCandtsBlockRGB(OptCoeffsQuantScanBlockV[(int32)eCmp::CR], RecSamplesBlockV, SamplesOrgRGB, Params_Cr, TmpSamples_Cr);
+    xOptQuantHuffTestCandtsBlockRGB(
+        OptCoeffsQuantScanBlockV[(int32)eCmp::CR],
+        SamplesRecYCbCr,
+        SamplesOrgRGB,
+        Params_Cr);
 }
 
 
@@ -583,7 +598,7 @@ void xAdvancedEncoder::xInvProcess(uint16* TmpSamples, const int16* CoeffsQuantS
 
 
 
-void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan, const std::pair<const uint16*, eCmp> RecSamplesBlockV[2], const uint16 SamplesOrgRGB[3][4*c_BA], const xCmpCandtParams& Params, uint16* TmpSamples) {
+void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan, uint16* const SamplesRecYCbCr[3], const uint16* const SamplesOrgRGB[3], const xCmpCandtParams& Params) {
     const int16* CoeffsQuantScanBlock = Params.CoeffsQuantScanBlockV + Params.NumberBlockInMCU * c_BA;
 
     int32 LastNonZero = xEntropyUtils::findLastNonZero(CoeffsQuantScanBlock);
@@ -595,16 +610,10 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
 
     const int32 BitsCandtCmp_DC = m_EntropyHuffEst.EstimateBlockDC(CoeffsQuantScanBlock, Params.LastDC, EntropyIdDC);
     const int32 BitsCandtCmp_AC = m_EntropyHuffEst.EstimateBlockAC(CoeffsQuantScanBlock, EntropyIdAC);
+
     int32 BestBits = BitsCandtCmp_DC + BitsCandtCmp_AC;
 
-    uint16* const TmpSamplesTestedBlock = TmpSamples + Params.NumberBlockInMCU * c_BA;
-    
-
-    std::pair<const uint16*, eCmp> SamplesRecYCbCr[3] = {
-        RecSamplesBlockV[0],
-        RecSamplesBlockV[1],
-        { TmpSamples, Params.Cmp }
-    };
+    uint16* const TmpSamplesTestedBlock = SamplesRecYCbCr[(int32)Params.Cmp] + Params.NumberBlockInMCU * c_BA;
 
     uint64 BestDist = xCalcDistRGB(SamplesRecYCbCr, SamplesOrgRGB);
     flt64  BestCost = (flt64)BestDist + m_LambdaRGB * (flt64)BestBits;
@@ -653,18 +662,10 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
 }
 
 
-flt64 xAdvancedEncoder::xCalcDistRGB(const std::pair<const uint16*, eCmp> SamplesRecYCbCr[3], const uint16 SamplesOrgRGB[3][4*c_BA]) {
-  //funkcja chciałaby przyjmować po prostu (const uint16* SamplesRecYCbCr[3], const uint16* SamplesOrgRGB[3])
-    const uint16* RecSamples[3] = {};
-
-    for (int32 i = 0; i < 3; i++)
-    {
-        RecSamples[(int32)SamplesRecYCbCr[i].second] = SamplesRecYCbCr[i].first;
-    }
-
-    const uint16* Y  = RecSamples[(int32)eCmp::LM];
-    const uint16* Cb = RecSamples[(int32)eCmp::CB];
-    const uint16* Cr = RecSamples[(int32)eCmp::CR];
+flt64 xAdvancedEncoder::xCalcDistRGB(const uint16* const SamplesRecYCbCr[3], const uint16* const SamplesOrgRGB[3]) {
+    const uint16* Y = SamplesRecYCbCr[(int32)eCmp::LM];
+    const uint16* Cb = SamplesRecYCbCr[(int32)eCmp::CB];
+    const uint16* Cr = SamplesRecYCbCr[(int32)eCmp::CR];
 
 
     const int32 SampHorY = m_SampFactorHor[(int32)eCmp::LM]; 
