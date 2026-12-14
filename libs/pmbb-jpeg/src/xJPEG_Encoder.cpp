@@ -531,8 +531,6 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
         { TmpSamples_Cr, eCmp::CR }
     };
 
-    memcpy(OptCoeffsQuantScanBlockV[(int32)eCmp::LM], CoeffsQuantScanBlockV[(int32)eCmp::LM], NumYBlocks * c_BA * sizeof(int16));
-
     for (int32 YBlockInMCU = 0; YBlockInMCU < NumYBlocks; YBlockInMCU++)
     {
 		const int32 BlockIdx = MCU_Idx * NumYBlocks + YBlockInMCU; // global block index in picture
@@ -546,22 +544,16 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
 
         const xCmpCandtParams Params_Y{
             eCmp::LM,
-            OptCoeffsQuantScanBlockV[(int32)eCmp::LM],
+            CoeffsQuantScanBlockV[(int32)eCmp::LM],
             YBlockInMCU,
             LastDC_Y
          };
 
         xOptQuantHuffTestCandtsBlockRGB(OptCoeffsQuantScanY, RecSamplesBlockV, SamplesOrgRGB, Params_Y, TmpSamples_Y);
-
-        uint16* TmpSamplesYBlock = TmpSamples_Y + YBlockInMCU * c_BA;
-        xInvProcess(TmpSamplesYBlock, OptCoeffsQuantScanY, Quantizer_Y);
-
     }
 
 
     // # 2. Cb optimization
-    // xInvProcess(TmpSamples_Cr, CoeffsQuantScanBlockV[2], Quantizer_Cr);  - already have that
-
     RecSamplesBlockV[0] = { TmpSamples_Y, eCmp::LM }; 
     RecSamplesBlockV[1] = { TmpSamples_Cr, eCmp::CR };
 
@@ -569,12 +561,8 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
 
 
     // # 3. Cr optimization
-    // xInvProcess(TmpSamples_Y, OptCoeffsQuantScanBlockV[0], Quantizer_Y); - already have that
-    xInvProcess(TmpSamples_Cb, OptCoeffsQuantScanBlockV[(int32)eCmp::CB], Quantizer_Cb);
-
     RecSamplesBlockV[0] = { TmpSamples_Y, eCmp::LM };
     RecSamplesBlockV[1] = { TmpSamples_Cb, eCmp::CB };
-
 
     xOptQuantHuffTestCandtsBlockRGB(OptCoeffsQuantScanBlockV[(int32)eCmp::CR], RecSamplesBlockV, SamplesOrgRGB, Params_Cr, TmpSamples_Cr);
 }
@@ -657,6 +645,11 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
         }
     }
     memcpy(OptCoeffQuantScan, TmpCoeffsQuantScan, c_BA * sizeof(int16));
+
+    if (Params.Cmp != eCmp::CR)
+    {
+        xInvProcess(TmpSamplesTestedBlock, OptCoeffQuantScan, Quantizer);
+    }
 }
 
 
