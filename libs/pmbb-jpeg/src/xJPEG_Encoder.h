@@ -163,10 +163,6 @@ protected:
          const eCmp         Cmp;
          const int16*       CoeffsQuantScanBlockV;
          const int32        NumberBlockInMCU;
-         const xQuantizer*  Quantizer;
-         int32              EntropyIdDC;
-         int32              EntropyIdAC;
-         flt64              Lambda;
          int32              LastDC;
      };
   

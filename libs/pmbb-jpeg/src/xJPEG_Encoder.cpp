@@ -469,13 +469,6 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
     const xQuantizer& Quantizer_Cb = m_QuantMain.getQuantizer(m_SOF.getQuantTableId(eCmp::CB));
     const xQuantizer& Quantizer_Cr = m_QuantMain.getQuantizer(m_SOF.getQuantTableId(eCmp::CR));
 
-    const int32 EntropyIdDC_Y = m_SOS.getEntropyIdDC(eCmp::LM);
-    const int32 EntropyIdDC_Cb = m_SOS.getEntropyIdDC(eCmp::CB);
-    const int32 EntropyIdDC_Cr = m_SOS.getEntropyIdDC(eCmp::CR);
-
-    const int32 EntropyIdAC_Y = m_SOS.getEntropyIdAC(eCmp::LM);
-    const int32 EntropyIdAC_Cb = m_SOS.getEntropyIdAC(eCmp::CB);
-    const int32 EntropyIdAC_Cr = m_SOS.getEntropyIdAC(eCmp::CR);
 
     // Y - prep
     const int32 NumYBlocks = m_SampFactorHor[(int32)eCmp::LM] * m_SampFactorVer[(int32)eCmp::LM];
@@ -505,10 +498,6 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
         eCmp::CB,
         CoeffsQuantScanBlockV[(int32)eCmp::CB],
         NumberBlockInMCU,
-        &Quantizer_Cb,
-        EntropyIdDC_Cb,
-        EntropyIdAC_Cb,
-        m_LambdaRGB,
         LastDC_Cb
     };
 
@@ -516,10 +505,6 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
         eCmp::CR,
         CoeffsQuantScanBlockV[(int32)eCmp::CR],
         NumberBlockInMCU,
-        &Quantizer_Cr,
-        EntropyIdDC_Cr,
-        EntropyIdAC_Cr,
-        m_LambdaRGB,
         LastDC_Cr
     };
 
@@ -559,10 +544,6 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
                 eCmp::LM,
                 OptCoeffsQuantScanBlockV[(int32)eCmp::LM],
                 YBlockInMCU,
-                &Quantizer_Y,
-                EntropyIdDC_Y,
-                EntropyIdAC_Y,
-                m_LambdaRGB,
                 LastDC_Y
              };
 
@@ -618,12 +599,12 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
     int32 LastNonZero = xEntropyUtils::findLastNonZero(CoeffsQuantScanBlock);
     if (LastNonZero == 0) { memcpy(OptCoeffQuantScan, CoeffsQuantScanBlock, c_BA * sizeof(int16)); return; } //only DC - nothing to do here
 
-    //Params
-    // - lambda jest globalna, ciach
-    // - Quantizer, EntropyIdDC, EntropyIdAC można wyznaczyć lokalnie na podstawie Cmp
+    const xQuantizer& Quantizer = m_QuantMain.getQuantizer(m_SOF.getQuantTableId(Params.Cmp));
+    const int32 EntropyIdDC = m_SOS.getEntropyIdDC(Params.Cmp);
+    const int32 EntropyIdAC = m_SOS.getEntropyIdAC(Params.Cmp);
 
-    const int32 BitsCandtCmp_DC = m_EntropyHuffEst.EstimateBlockDC(CoeffsQuantScanBlock, Params.LastDC, Params.EntropyIdDC);
-    const int32 BitsCandtCmp_AC = m_EntropyHuffEst.EstimateBlockAC(CoeffsQuantScanBlock, Params.EntropyIdAC);
+    const int32 BitsCandtCmp_DC = m_EntropyHuffEst.EstimateBlockDC(CoeffsQuantScanBlock, Params.LastDC, EntropyIdDC);
+    const int32 BitsCandtCmp_AC = m_EntropyHuffEst.EstimateBlockAC(CoeffsQuantScanBlock, EntropyIdAC);
     int32 BestBits = BitsCandtCmp_DC + BitsCandtCmp_AC;
 
     PMBB_ALIGN_JPEG_BLK uint16 TmpSamples[4 * c_BA];
@@ -638,12 +619,12 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
 
             uint16* TmpSamplesYBlock = TmpSamples + YBlockIdx * c_BA;
 
-            xInvProcess(TmpSamplesYBlock, CoeffsYBlock, *Params.Quantizer);
+            xInvProcess(TmpSamplesYBlock, CoeffsYBlock, Quantizer);
         }
     }
     else
     {
-        xInvProcess(TmpSamples,CoeffsQuantScanBlock,*Params.Quantizer);
+        xInvProcess(TmpSamples,CoeffsQuantScanBlock,Quantizer);
     }
 
     uint16* const TmpSamplesTestedBlock = TmpSamples + Params.NumberBlockInMCU * c_BA;
@@ -656,7 +637,7 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
     };
 
     uint64 BestDist = xCalcDistRGB(SamplesRecYCbCr, SamplesOrgRGB);
-    flt64  BestCost = (flt64)BestDist + Params.Lambda * (flt64)BestBits;
+    flt64  BestCost = (flt64)BestDist + m_LambdaRGB * (flt64)BestBits;
 
 
     PMBB_ALIGN_JPEG_BLK int16 TmpCoeffsQuantScan[c_BA];
@@ -674,12 +655,12 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
             if (OrgCoeff != 0)
             {
                 TmpCoeffsQuantScan[i] = 0;
-                int32  CurrBits = BitsCandtCmp_DC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, Params.EntropyIdAC);
+                int32  CurrBits = BitsCandtCmp_DC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, EntropyIdAC);
 
-                xInvProcess(TmpSamplesTestedBlock, TmpCoeffsQuantScan, *Params.Quantizer); //ASK - tmp blk8x8 --> copy
+                xInvProcess(TmpSamplesTestedBlock, TmpCoeffsQuantScan, Quantizer); //ASK - tmp blk8x8 --> copy
 
                 flt64 CurrDist = xCalcDistRGB(SamplesRecYCbCr, SamplesOrgRGB);
-                flt64 CurrCost = CurrDist + Params.Lambda * (flt64)CurrBits;
+                flt64 CurrCost = CurrDist + m_LambdaRGB * (flt64)CurrBits;
 
                 if (CurrCost < BestCost)
                 {
@@ -693,12 +674,12 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
             if (OrgCoeff != -1)
             {
                 TmpCoeffsQuantScan[i] = OrgCoeff + 1;
-                int32  CurrBits = BitsCandtCmp_DC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, Params.EntropyIdAC);
+                int32  CurrBits = BitsCandtCmp_DC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, EntropyIdAC);
 
-                xInvProcess(TmpSamplesTestedBlock, TmpCoeffsQuantScan, *Params.Quantizer);
+                xInvProcess(TmpSamplesTestedBlock, TmpCoeffsQuantScan, Quantizer);
 
                 flt64 CurrDist = xCalcDistRGB(SamplesRecYCbCr, SamplesOrgRGB);
-                flt64 CurrCost = CurrDist + Params.Lambda * (flt64)CurrBits;
+                flt64 CurrCost = CurrDist + m_LambdaRGB * (flt64)CurrBits;
 
                 if (CurrCost < BestCost)
                 {
@@ -712,12 +693,12 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
             if (OrgCoeff != 1)
             {
                 TmpCoeffsQuantScan[i] = OrgCoeff - 1;
-                int32  CurrBits = BitsCandtCmp_DC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, Params.EntropyIdAC);
+                int32  CurrBits = BitsCandtCmp_DC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, EntropyIdAC);
 
-                xInvProcess(TmpSamplesTestedBlock, TmpCoeffsQuantScan, *Params.Quantizer);
+                xInvProcess(TmpSamplesTestedBlock, TmpCoeffsQuantScan, Quantizer);
 
                 flt64 CurrDist = xCalcDistRGB(SamplesRecYCbCr, SamplesOrgRGB);
-                flt64 CurrCost = CurrDist + Params.Lambda * (flt64)CurrBits;
+                flt64 CurrCost = CurrDist + m_LambdaRGB * (flt64)CurrBits;
 
                 if (CurrCost < BestCost)
                 {
