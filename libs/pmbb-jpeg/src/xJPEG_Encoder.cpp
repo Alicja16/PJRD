@@ -650,63 +650,26 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
             const int16 OrgCoeff = TmpCoeffsQuantScan[i];
             if (!m_ProcessZeroCoeffs && OrgCoeff == 0) { continue; }
 
-            int16 BestCoeff = TmpCoeffsQuantScan[i];
-            //try zero
-            if (OrgCoeff != 0)
-            {
-                TmpCoeffsQuantScan[i] = 0;
-                int32  CurrBits = BitsCandtCmp_DC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, EntropyIdAC);
+            int16 BestCoeff = OrgCoeff;
 
-                xInvProcess(TmpSamplesTestedBlock, TmpCoeffsQuantScan, Quantizer); //ASK - tmp blk8x8 --> copy
-
-                flt64 CurrDist = xCalcDistRGB(SamplesRecYCbCr, SamplesOrgRGB);
-                flt64 CurrCost = CurrDist + m_LambdaRGB * (flt64)CurrBits;
-
-                if (CurrCost < BestCost)
+            const auto TestCandidate = [&](int16 Candidate)
                 {
-                    BestBits = CurrBits;
-                    BestCost = CurrCost;
-                    BestCoeff = 0;
-                }
-            }
+                    TmpCoeffsQuantScan[i] = Candidate;
+                    const int32  CurrBits = BitsCandtCmp_DC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, EntropyIdAC);
+                    xInvProcess(TmpSamplesTestedBlock, TmpCoeffsQuantScan, Quantizer); //ASK - tmp blk8x8 --> copy
+                    const flt64 CurrDist = xCalcDistRGB(SamplesRecYCbCr, SamplesOrgRGB);
+                    const flt64 CurrCost = CurrDist + m_LambdaRGB * (flt64)CurrBits;
+                    if (CurrCost < BestCost)
+                    {
+                        BestBits = CurrBits;
+                        BestCost = CurrCost;
+                        BestCoeff = Candidate;
+                    }
+                };
 
-            //try +1
-            if (OrgCoeff != -1)
-            {
-                TmpCoeffsQuantScan[i] = OrgCoeff + 1;
-                int32  CurrBits = BitsCandtCmp_DC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, EntropyIdAC);
-
-                xInvProcess(TmpSamplesTestedBlock, TmpCoeffsQuantScan, Quantizer);
-
-                flt64 CurrDist = xCalcDistRGB(SamplesRecYCbCr, SamplesOrgRGB);
-                flt64 CurrCost = CurrDist + m_LambdaRGB * (flt64)CurrBits;
-
-                if (CurrCost < BestCost)
-                {
-                    BestBits = CurrBits;
-                    BestCost = CurrCost;
-                    BestCoeff = OrgCoeff + 1;
-                }
-            }
-
-            //try -1  
-            if (OrgCoeff != 1)
-            {
-                TmpCoeffsQuantScan[i] = OrgCoeff - 1;
-                int32  CurrBits = BitsCandtCmp_DC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, EntropyIdAC);
-
-                xInvProcess(TmpSamplesTestedBlock, TmpCoeffsQuantScan, Quantizer);
-
-                flt64 CurrDist = xCalcDistRGB(SamplesRecYCbCr, SamplesOrgRGB);
-                flt64 CurrCost = CurrDist + m_LambdaRGB * (flt64)CurrBits;
-
-                if (CurrCost < BestCost)
-                {
-                    BestBits = CurrBits;
-                    BestCost = CurrCost;
-                    BestCoeff = OrgCoeff - 1;
-                }
-            }
+			if (OrgCoeff !=  0) { TestCandidate(0); }
+            if (OrgCoeff != -1) { TestCandidate(OrgCoeff + 1); }
+            if (OrgCoeff != +1) { TestCandidate(OrgCoeff - 1); }
 
             TmpCoeffsQuantScan[i] = BestCoeff;
         }
