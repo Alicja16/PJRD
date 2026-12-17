@@ -4,7 +4,7 @@
     SPDX-License-Identifier: BSD-3-Clause
 */
 #include "xJPEG_Encoder.h"
-#include "xJPEG_Transform.h"0
+#include "xJPEG_Transform.h"
 #include "xJPEG_TransformConstants.h"
 #include "xJPEG_Scan.h"
 #include "xJPEG_EntropyHuffman.h"
