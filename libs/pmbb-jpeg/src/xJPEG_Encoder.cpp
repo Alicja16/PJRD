@@ -555,9 +555,9 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
     };
 
     //ready to -> RGB
-    PMBB_ALIGN_JPEG_BLK uint16  TmpSamples_Y [xJPEG_Constants::c_MaxMCU_Area];
-    PMBB_ALIGN_JPEG_BLK uint16  TmpSamples_Cb[c_BA];
-    PMBB_ALIGN_JPEG_BLK uint16  TmpSamples_Cr[c_BA];
+    PMBB_ALIGN_JPEG_BLK uint16 TmpSamples_Y [xJPEG_Constants::c_MaxMCU_Area];
+    PMBB_ALIGN_JPEG_BLK uint16 TmpSamples_Cb[xJPEG_Constants::c_MaxMCU_Area];
+    PMBB_ALIGN_JPEG_BLK uint16 TmpSamples_Cr[xJPEG_Constants::c_MaxMCU_Area];
     // ------------------------------------------------------------------------------------------------
 
     // reconstruction of all MCU blocks
@@ -569,8 +569,8 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
         xInvProcess(TmpSamplesYBlock, CoeffsYBlock, Quantizer_Y);
     }
 
-    xInvProcess(TmpSamples_Cb, CoeffsQuantScanBlockV[(int32)eCmp::CB], Quantizer_Cb);
-    xInvProcess(TmpSamples_Cr, CoeffsQuantScanBlockV[(int32)eCmp::CR], Quantizer_Cr);
+    xInvProcessRGB(TmpSamples_Cb, CoeffsQuantScanBlockV[(int32)eCmp::CB], Quantizer_Cb, eCmp::CB);
+    xInvProcessRGB(TmpSamples_Cr, CoeffsQuantScanBlockV[(int32)eCmp::CR], Quantizer_Cr, eCmp::CR);
 
     // Reconstructed samples in Y, Cb, Cr order
     uint16* const SamplesRecYCbCr[3] = {
@@ -637,6 +637,56 @@ void xAdvancedEncoder::xInvProcess(uint16* TmpSamples, const int16* CoeffsQuantS
     xTransform::InvTransformDCT_8x8(TmpSamples, TmpTransCoeffs);
 }
 
+void xAdvancedEncoder::xInvProcessRGB(uint16* DstSamples, const int16* CoeffsQuantScanBlock, const xQuantizer& Quantizer, eCmp Cmp)
+{
+    // Luma and 4:4:4 chroma require no upsampling
+    if (Cmp == eCmp::LM || m_ChromaFormat == eCrF::CF444)
+    {
+        xInvProcess(DstSamples, CoeffsQuantScanBlock, Quantizer);
+        return;
+    }
+
+    // Temporary reconstructed chroma block
+    PMBB_ALIGN_JPEG_BLK uint16 TmpChroma[c_BA];
+
+    xInvProcess(TmpChroma, CoeffsQuantScanBlock, Quantizer);
+
+    const int32 SampHorY = m_SampFactorHor[(int32)eCmp::LM];
+    const int32 SampVerY = m_SampFactorVer[(int32)eCmp::LM];
+
+    switch (m_ChromaFormat)
+    {
+        case eCrF::CF422:
+        {
+            for (int32 H = 0; H < SampHorY; H++)
+            {
+                const int32 SrcOffset = H * (c_BS / 2);
+                const int32 DstOffset = H * c_BA;
+
+                xPixelOps::UpsampleH(DstSamples + DstOffset, TmpChroma + SrcOffset, c_BS, c_BS, c_BS, c_BS);
+            }
+            break;
+        }
+
+        case eCrF::CF420:
+        {
+            for (int32 V = 0; V < SampVerY; V++)
+            {
+                for (int32 H = 0; H < SampHorY; H++)
+                {
+                    const int32 BlockIdx = V * SampHorY + H;
+                    const int32 SrcOffset = V * (c_BS / 2) * c_BS + H * (c_BS / 2);
+                    const int32 DstOffset = BlockIdx * c_BA;
+
+                    xPixelOps::UpsampleHV(DstSamples + DstOffset, TmpChroma + SrcOffset, c_BS, c_BS, c_BS, c_BS);
+                }
+            }
+            break;
+        }
+    }
+
+}
+
 
 
 
@@ -677,7 +727,7 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
                 {
                     TmpCoeffsQuantScan[i] = Candidate;
                     const int32  CurrBits = BitsCandtCmp_DC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, EntropyIdAC);
-                    xInvProcess(TmpSamplesTestedBlock, TmpCoeffsQuantScan, Quantizer); //ASK - tmp blk8x8 --> copy
+                    xInvProcessRGB(TmpSamplesTestedBlock, TmpCoeffsQuantScan, Quantizer, Params.Cmp);
                     const flt64 CurrDist = xCalcDistRGB(SamplesRecYCbCr, SamplesOrgRGB);
                     const flt64 CurrCost = CurrDist + m_LambdaRGB * (flt64)CurrBits;
                     if (CurrCost < BestCost)
@@ -699,7 +749,7 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
 
     if (Params.Cmp != eCmp::CR)
     {
-        xInvProcess(TmpSamplesTestedBlock, OptCoeffQuantScan, Quantizer);
+        xInvProcessRGB(TmpSamplesTestedBlock, OptCoeffQuantScan, Quantizer, Params.Cmp);
     }
 }
 
@@ -715,55 +765,12 @@ flt64 xAdvancedEncoder::xCalcDistRGB(const uint16* const SamplesRecYCbCr[3], con
     const int32 NumYBlocks = SampHorY * SampVerY;
     const int32 MCU_Area = NumYBlocks * c_BA;
 
-
-    PMBB_ALIGN_JPEG_BLK uint16 Cb_MCU[4 * c_BA];
-    PMBB_ALIGN_JPEG_BLK uint16 Cr_MCU[4 * c_BA];
-
-    const uint16* CbFull = Cb;
-    const uint16* CrFull = Cr;
-
-    switch(m_ChromaFormat)
-    {
-    case eCrF::CF444:
-        break;
-    case eCrF::CF422:
-    {
-        for (int32 H = 0; H < SampHorY; H++)
-        {
-            const int32 SrcOffset = H * (c_BS / 2);
-            const int32 DstOffset = H * c_BA;
-
-            xPixelOps::UpsampleH(Cb_MCU + DstOffset, Cb + SrcOffset,c_BS, c_BS, c_BS, c_BS);
-            xPixelOps::UpsampleH(Cr_MCU + DstOffset, Cr + SrcOffset,c_BS, c_BS, c_BS, c_BS);
-        }
-        CbFull = Cb_MCU;
-        CrFull = Cr_MCU;
-        break;
-    }
-    case eCrF::CF420:
-    {
-        for (int32 V = 0; V < SampVerY; V++)
-        {
-            for (int32 H = 0; H < SampHorY; H++)
-            {
-                const int32 BlockIdx = V * SampHorY + H;
-                const int32 SrcOffset = V * (c_BS / 2) * c_BS + H * (c_BS / 2);
-                const int32 DstOffset = BlockIdx * c_BA;
-
-                xPixelOps::UpsampleHV(Cb_MCU + DstOffset, Cb + SrcOffset,c_BS, c_BS, c_BS, c_BS);
-                xPixelOps::UpsampleHV(Cr_MCU + DstOffset, Cr + SrcOffset,c_BS, c_BS, c_BS, c_BS);
-            }
-        }
-        CbFull = Cb_MCU;
-        CrFull = Cr_MCU;
-        break;
-    }
-    }
+  
 
     PMBB_ALIGN_JPEG_BLK uint16 RecR[4*c_BA];
     PMBB_ALIGN_JPEG_BLK uint16 RecG[4*c_BA];
     PMBB_ALIGN_JPEG_BLK uint16 RecB[4*c_BA];
-    xColorSpace::ConvertYCbCr2RGB(RecR, RecG, RecB, Y, CbFull, CrFull, MCU_Area, MCU_Area, MCU_Area, 1, m_BitDepth, eClrSpcLC::JPEG);
+    xColorSpace::ConvertYCbCr2RGB(RecR, RecG, RecB, Y, Cb, Cr, MCU_Area, MCU_Area, MCU_Area, 1, m_BitDepth, eClrSpcLC::JPEG);
 
     const uint16* SamplesRecRGB[3] = { RecR, RecG, RecB };
 
