@@ -437,16 +437,18 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
     //V = 0     0   1   2   3
     //V = 1     4   5   6   7
     //V = 2     8   9  10  11
+    // Load original RGB samples in 8x8 block order
+    const int32 SampHorY = m_SampFactorHor[(int32)eCmp::LM];
+    const int32 SampVerY = m_SampFactorVer[(int32)eCmp::LM];
 
-
-    const int32 MCU_Width  = c_BS * m_SampFactorHor[0]; //m_Log2MCUsWidth [eCmp::LM]
-    const int32 MCU_Height = c_BS * m_SampFactorVer[0]; //m_Log2MCUsHeight[eCmp::LM]
+    const int32 MCU_Width = c_BS * SampHorY;
+    const int32 MCU_Height = c_BS * SampVerY;
 
     // real position in picture:
     const int32 MCU_InPic_PosV = MCU_PosV * MCU_Height; // starting_sample_y
     const int32 MCU_InPic_PosH = MCU_PosH * MCU_Width; // starting_sample_x
-    const int32 MCU_InPic_ResV = m_CmpHeight[0] - MCU_InPic_PosV; // from starting_to_edge y
-    const int32 MCU_InPic_ResH = m_CmpWidth[0] - MCU_InPic_PosH; // from starting_to_edge x
+    const int32 MCU_InPic_ResV = m_CmpHeight[(int32)eCmp::LM] - MCU_InPic_PosV; // from starting_to_edge y
+    const int32 MCU_InPic_ResH = m_CmpWidth[(int32)eCmp::LM] - MCU_InPic_PosH; // from starting_to_edge x
 
 
     //org samples buffer
@@ -454,14 +456,11 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
 
     uint16* const SamplesOrgRGB[3] =
     {
-        SamplesOrgRGBBuffer[0],
-        SamplesOrgRGBBuffer[1],
-        SamplesOrgRGBBuffer[2]
+        SamplesOrgRGBBuffer[(int32)eCmp::R],
+        SamplesOrgRGBBuffer[(int32)eCmp::G],
+        SamplesOrgRGBBuffer[(int32)eCmp::B]
     };
-
-    // Load original RGB samples in 8x8 block order
-    const int32 SampHorY = m_SampFactorHor[(int32)eCmp::LM];
-    const int32 SampVerY = m_SampFactorVer[(int32)eCmp::LM];
+    
 
     for (int32 V = 0; V < SampVerY; V++)
     {
@@ -537,8 +536,8 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
     };
 
     const bool  FirstInSlc = MCU_Idx == 0 || (m_RestartInterval > 0 && MCU_Idx % m_RestartInterval == 0);
-    const int32 LastDC_Cb = FirstInSlc ? 0 : CoeffsQuantScanV[1][CoeffOffset - c_BA];
-    const int32 LastDC_Cr = FirstInSlc ? 0 : CoeffsQuantScanV[2][CoeffOffset - c_BA];
+    const int32 LastDC_Cb = FirstInSlc ? 0 : CoeffsQuantScanV[(int32)eCmp::CB][CoeffOffset - c_BA];
+    const int32 LastDC_Cr = FirstInSlc ? 0 : CoeffsQuantScanV[(int32)eCmp::CR][CoeffOffset - c_BA];
 
     const xCmpCandtParams Params_Cb{
         eCmp::CB,
@@ -585,7 +584,7 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
 		const int32 CoeffOffset_Y = BlockIdx << c_L2BA; // first coeff in teh block
 
         const bool FirstInSlc_Y = BlockIdx == 0 || (m_RestartInterval > 0 && MCU_Idx % m_RestartInterval == 0);
-        const int32 LastDC_Y = FirstInSlc_Y ? 0 : CoeffsQuantScanV[0][CoeffOffset_Y - c_BA];
+        const int32 LastDC_Y = FirstInSlc_Y ? 0 : CoeffsQuantScanV[(int32)eCmp::LM][CoeffOffset_Y - c_BA];
 
         // Local block offset within the MCU
         const int32 BlockOffset = YBlockInMCU * c_BA;
