@@ -111,7 +111,7 @@ void xAdvancedEncoder::initQuant(int32 Quality, eQTLa QuantTabLayout)
 
   //init toolbox
   m_QuantMain.Init(m_QTs);
-  if(m_OptEntropyTables && m_LambdaEstMode == eLmbd::Exhaustive)
+  if(m_OptQuantCoeffs && m_LambdaEstMode == eLmbd::Exhaustive)
   {
     m_QuantAuxD.Init(0, eCmp::LM, Quality - 2, QuantTabLayout);
     m_QuantAuxD.Init(1, eCmp::CB, Quality - 2, QuantTabLayout); //any chroma so use CB
