@@ -705,10 +705,36 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
 
     int32 BestBits = BitsCandtCmp_DC + BitsCandtCmp_AC;
 
-    uint16* const TmpSamplesTestedBlock = SamplesRecYCbCr[(int32)Params.Cmp] + Params.BlockIdxInMCU * c_BA;
+    // Block offset within the MCU
+    const int32 BlockOffset = Params.BlockIdxInMCU * c_BA;
 
-    uint64 BestDist = xCalcDistRGB(SamplesRecYCbCr, SamplesOrgRGB);
-    flt64  BestCost = (flt64)BestDist + m_LambdaRGB * (flt64)BestBits;
+    // Destination for reconstructed samples
+    uint16* const TmpSamplesTestedBlock = SamplesRecYCbCr[(int32)Params.Cmp] + BlockOffset;
+
+    // Number of samples affected by the tested block
+    const int32 NumYBlocks = m_SampFactorHor[(int32)eCmp::LM] * m_SampFactorVer[(int32)eCmp::LM];
+
+    const int32 DistArea = Params.Cmp == eCmp::LM ? c_BA : NumYBlocks * c_BA;
+
+    // Reconstructed samples of the affected area
+    const uint16* const DistRecYCbCr[3] =
+    {
+        SamplesRecYCbCr[(int32)eCmp::LM] + BlockOffset,
+        SamplesRecYCbCr[(int32)eCmp::CB] + BlockOffset,
+        SamplesRecYCbCr[(int32)eCmp::CR] + BlockOffset
+    };
+
+    // Original samples of the affected area
+    const uint16* const DistOrgRGB[3] =
+    {
+        SamplesOrgRGB[(int32)eCmp::R] + BlockOffset,
+        SamplesOrgRGB[(int32)eCmp::G] + BlockOffset,
+        SamplesOrgRGB[(int32)eCmp::B] + BlockOffset
+    };
+
+
+    const flt64 BestDist = xCalcDistRGB(DistRecYCbCr, DistOrgRGB, DistArea);
+    flt64  BestCost = BestDist + m_LambdaRGB * (flt64)BestBits;
 
 
     PMBB_ALIGN_JPEG_BLK int16 TmpCoeffsQuantScan[c_BA];
@@ -728,7 +754,7 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
                     TmpCoeffsQuantScan[i] = Candidate;
                     const int32  CurrBits = BitsCandtCmp_DC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, EntropyIdAC);
                     xInvProcessRGB(TmpSamplesTestedBlock, TmpCoeffsQuantScan, Quantizer, Params.Cmp);
-                    const flt64 CurrDist = xCalcDistRGB(SamplesRecYCbCr, SamplesOrgRGB);
+                    const flt64 CurrDist = xCalcDistRGB(DistRecYCbCr, DistOrgRGB, DistArea);
                     const flt64 CurrCost = CurrDist + m_LambdaRGB * (flt64)CurrBits;
                     if (CurrCost < BestCost)
                     {
@@ -754,23 +780,16 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
 }
 
 
-flt64 xAdvancedEncoder::xCalcDistRGB(const uint16* const SamplesRecYCbCr[3], const uint16* const SamplesOrgRGB[3]) {
+flt64 xAdvancedEncoder::xCalcDistRGB(const uint16* const SamplesRecYCbCr[3], const uint16* const SamplesOrgRGB[3], const int32 DistArea) {
     const uint16* Y = SamplesRecYCbCr[(int32)eCmp::LM];
     const uint16* Cb = SamplesRecYCbCr[(int32)eCmp::CB];
     const uint16* Cr = SamplesRecYCbCr[(int32)eCmp::CR];
 
-    const int32 SampHorY = m_SampFactorHor[(int32)eCmp::LM]; 
-    const int32 SampVerY = m_SampFactorVer[(int32)eCmp::LM]; 
 
-    const int32 NumYBlocks = SampHorY * SampVerY;
-    const int32 MCU_Area = NumYBlocks * c_BA;
-
-  
-
-    PMBB_ALIGN_JPEG_BLK uint16 RecR[4*c_BA];
-    PMBB_ALIGN_JPEG_BLK uint16 RecG[4*c_BA];
-    PMBB_ALIGN_JPEG_BLK uint16 RecB[4*c_BA];
-    xColorSpace::ConvertYCbCr2RGB(RecR, RecG, RecB, Y, Cb, Cr, MCU_Area, MCU_Area, MCU_Area, 1, m_BitDepth, eClrSpcLC::JPEG);
+    PMBB_ALIGN_JPEG_BLK uint16 RecR[xJPEG_Constants::c_MaxMCU_Area];
+    PMBB_ALIGN_JPEG_BLK uint16 RecG[xJPEG_Constants::c_MaxMCU_Area];
+    PMBB_ALIGN_JPEG_BLK uint16 RecB[xJPEG_Constants::c_MaxMCU_Area];
+    xColorSpace::ConvertYCbCr2RGB(RecR, RecG, RecB, Y, Cb, Cr, DistArea, DistArea, DistArea, 1, m_BitDepth, eClrSpcLC::JPEG);
 
     const uint16* SamplesRecRGB[3] = { RecR, RecG, RecB };
 
@@ -779,7 +798,7 @@ flt64 xAdvancedEncoder::xCalcDistRGB(const uint16* const SamplesRecYCbCr[3], con
     // Calculate SSD for each RGB component
     for (int32 CmpIdx = 0; CmpIdx < m_NumOfComponents; CmpIdx++)
     {
-        DistsRGB[CmpIdx] = xDistortion::CalcSSD(SamplesOrgRGB[CmpIdx], SamplesRecRGB[CmpIdx], MCU_Area, m_BitDepth);
+        DistsRGB[CmpIdx] = xDistortion::CalcSSD(SamplesOrgRGB[CmpIdx], SamplesRecRGB[CmpIdx], DistArea, m_BitDepth);
     }
 
     flt64 DistRGB = 0.0;
