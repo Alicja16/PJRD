@@ -176,7 +176,7 @@ protected:
   
   void   xOptQuantPicRGB(int16* OptCoeffsQuantScanV[], const int16* CoeffsQuantScanV[], const xPicP* PictureRGB) { xOptQuantHuffPicRGB(OptCoeffsQuantScanV, CoeffsQuantScanV, PictureRGB); }
 
-  void   xInvProcess(uint16* TmpSamples, const int16* CoeffsQuantScanBlockV, const xQuantizer& Quantizer);
+  void   xInvProcess(uint16* TmpSamples, const int16* CoeffsQuantScanBlock, const xQuantizer& Quantizer);
   void   xInvProcessRGB(uint16* DstSamples, const int16* CoeffsQuantScanBlock, const xQuantizer& Quantizer, eCmp Cmp);
   // -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 

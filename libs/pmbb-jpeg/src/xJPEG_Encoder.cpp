@@ -413,12 +413,18 @@ void xAdvancedEncoder::xOptQuantHuffPicRGB(int16* OptCoeffsQuantScanV[], const i
 
 
 void xAdvancedEncoder::xOptQuantHuffSlcRGB(int16* OptCoeffsQuantScanYCbCr[], const int16* CoeffsQuantScanYCbCr[], const xPicP* PictureRGB, int32 MCU_IdxFirst, int32 MCU_IdxLast){
-    // RGB
-    const uint16* RGBPtrV[] = { PictureRGB->getAddr(eCmp::R), PictureRGB->getAddr(eCmp::G), PictureRGB->getAddr(eCmp::B), nullptr };
+    // Original RGB component pointers and row stride
+    const uint16* RGBPtrV[] =
+    {
+        PictureRGB->getAddr(eCmp::R),
+        PictureRGB->getAddr(eCmp::G),
+        PictureRGB->getAddr(eCmp::B),
+        nullptr
+    };
     const int32   StrideRGB = PictureRGB->getStride(); // last one
 
 
-    //loop over MCUs
+    // Optimize all MCUs in the current slice
     for (int32 MCU_Idx = MCU_IdxFirst; MCU_Idx <= MCU_IdxLast; MCU_Idx++)
     {
         xOptQuantHuffMCURGB(OptCoeffsQuantScanYCbCr, CoeffsQuantScanYCbCr, RGBPtrV, StrideRGB, MCU_Idx);
@@ -431,12 +437,6 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
     //calculate MCU position
     const int32 MCU_PosV = MCU_Idx / m_NumMCUsInWidth; // index / amount_in_row -> pos in MCU_rows
     const int32 MCU_PosH = MCU_Idx % m_NumMCUsInWidth; // index % amount_in_row -> pos in MCU_columns
-      
-    //     H =  0   1   2   3
-
-    //V = 0     0   1   2   3
-    //V = 1     4   5   6   7
-    //V = 2     8   9  10  11
     
     const int32 SampHorY = m_SampFactorHor[(int32)eCmp::LM];
     const int32 SampVerY = m_SampFactorVer[(int32)eCmp::LM];
@@ -444,16 +444,22 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
     const int32 MCU_Width = c_BS * SampHorY;
     const int32 MCU_Height = c_BS * SampVerY;
 
-    // real position in picture:
+
+    // MCU origin in picture sample coordinates
     const int32 MCU_InPic_PosV = MCU_PosV * MCU_Height; // starting_sample_y
     const int32 MCU_InPic_PosH = MCU_PosH * MCU_Width; // starting_sample_x
+
+
+    // Remaining picture dimensions for boundary handling
     const int32 MCU_InPic_ResV = m_CmpHeight[(int32)eCmp::LM] - MCU_InPic_PosV; // from starting_to_edge y
     const int32 MCU_InPic_ResH = m_CmpWidth[(int32)eCmp::LM] - MCU_InPic_PosH; // from starting_to_edge x
 
 
-    //org samples buffer
+    // Original RGB samples stored in contiguous 8x8 blocks
     PMBB_ALIGN_JPEG_BLK uint16 SamplesOrgRGBBuffer[3][xJPEG_Constants::c_MaxMCU_Area];
 
+
+    // Load RGB blocks in the same order as the reconstructed luma blocks
     uint16* const SamplesOrgRGB[3] =
     {
         SamplesOrgRGBBuffer[(int32)eCmp::R],
@@ -511,16 +517,17 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
         }
     }
 
-    // --------------------- Planes Params ---------------------------------------------------------------------------
+    // Quantizers assigned to individual YCbCr components
     const xQuantizer& Quantizer_Y = m_QuantMain.getQuantizer(m_SOF.getQuantTableId(eCmp::LM));
     const xQuantizer& Quantizer_Cb = m_QuantMain.getQuantizer(m_SOF.getQuantTableId(eCmp::CB));
     const xQuantizer& Quantizer_Cr = m_QuantMain.getQuantizer(m_SOF.getQuantTableId(eCmp::CR));
 
 
-    // Y - prep
+    // Number of luma blocks and chroma coefficient offset
     const int32 NumYBlocks = SampHorY * SampVerY;
     const int32 CoeffOffset = MCU_Idx << c_L2BA;
 
+    // Input quantized coefficients of the current MCU
     const int16* CoeffsQuantScanBlockV[3] =
     {
         CoeffsQuantScanV[(int32)eCmp::LM] + NumYBlocks * CoeffOffset,
@@ -528,6 +535,7 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
         CoeffsQuantScanV[(int32)eCmp::CR] + CoeffOffset
     };
 
+    // Output buffers for optimized quantized coefficients
     int16* OptCoeffsQuantScanBlockV[3] =
     {
         OptCoeffsQuantScanV[(int32)eCmp::LM] + NumYBlocks * CoeffOffset,
@@ -535,10 +543,13 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
         OptCoeffsQuantScanV[(int32)eCmp::CR] + CoeffOffset
     };
 
+    // DC predictors for chroma components
     const bool  FirstInSlc = MCU_Idx == 0 || (m_RestartInterval > 0 && MCU_Idx % m_RestartInterval == 0);
     const int32 LastDC_Cb = FirstInSlc ? 0 : CoeffsQuantScanV[(int32)eCmp::CB][CoeffOffset - c_BA];
     const int32 LastDC_Cr = FirstInSlc ? 0 : CoeffsQuantScanV[(int32)eCmp::CR][CoeffOffset - c_BA];
 
+
+    // Candidate evaluation parameters for chroma blocks
     const xCmpCandtParams Params_Cb{
         eCmp::CB,
         CoeffsQuantScanBlockV[(int32)eCmp::CB],
@@ -553,13 +564,13 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
         LastDC_Cr
     };
 
-    //ready to -> RGB
+    // Full-resolution reconstruction buffers in 8x8 block order
     PMBB_ALIGN_JPEG_BLK uint16 TmpSamples_Y [xJPEG_Constants::c_MaxMCU_Area];
     PMBB_ALIGN_JPEG_BLK uint16 TmpSamples_Cb[xJPEG_Constants::c_MaxMCU_Area];
     PMBB_ALIGN_JPEG_BLK uint16 TmpSamples_Cr[xJPEG_Constants::c_MaxMCU_Area];
-    // ------------------------------------------------------------------------------------------------
 
-    // reconstruction of all MCU blocks
+
+    // Reconstruct all luma blocks before optimization
     for (int32 YBlockIdx = 0; YBlockIdx < NumYBlocks; YBlockIdx++)
     {
         const int16* CoeffsYBlock = CoeffsQuantScanBlockV[(int32)eCmp::LM] + YBlockIdx * c_BA;
@@ -568,21 +579,26 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
         xInvProcess(TmpSamplesYBlock, CoeffsYBlock, Quantizer_Y);
     }
 
+    // Reconstruct and upsample chroma components when required
     xInvProcessRGB(TmpSamples_Cb, CoeffsQuantScanBlockV[(int32)eCmp::CB], Quantizer_Cb, eCmp::CB);
     xInvProcessRGB(TmpSamples_Cr, CoeffsQuantScanBlockV[(int32)eCmp::CR], Quantizer_Cr, eCmp::CR);
 
-    // Reconstructed samples in Y, Cb, Cr order
+    // Shared reconstruction buffers updated during sequential component optimization
     uint16* const SamplesRecYCbCr[3] = {
         TmpSamples_Y,
         TmpSamples_Cb,
         TmpSamples_Cr
     };
 
+
+    // Optimize Y blocks sequentially and update their reconstruction
     for (int32 YBlockInMCU = 0; YBlockInMCU < NumYBlocks; YBlockInMCU++)
     {
+        // Global Y block index and coefficient offset
 		const int32 BlockIdx = MCU_Idx * NumYBlocks + YBlockInMCU; // global block index in picture
-		const int32 CoeffOffset_Y = BlockIdx << c_L2BA; // first coeff in teh block
+		const int32 CoeffOffset_Y = BlockIdx << c_L2BA; // first coeff in the block
 
+        // DC predictor for the current Y block
         const bool FirstInSlc_Y = BlockIdx == 0 || (m_RestartInterval > 0 && MCU_Idx % m_RestartInterval == 0);
         const int32 LastDC_Y = FirstInSlc_Y ? 0 : CoeffsQuantScanV[(int32)eCmp::LM][CoeffOffset_Y - c_BA];
 
@@ -608,14 +624,14 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
     }
 
 
-    // # 2. Cb optimization
+    // Optimize Cb using optimized luma and initial Cr reconstruction
     xOptQuantHuffTestCandtsBlockRGB(
         OptCoeffsQuantScanBlockV[(int32)eCmp::CB],
         SamplesRecYCbCr,
         SamplesOrgRGB,
         Params_Cb);
 
-    // # 3. Cr optimization
+    // Optimize Cr using optimized luma and Cb reconstruction
     xOptQuantHuffTestCandtsBlockRGB(
         OptCoeffsQuantScanBlockV[(int32)eCmp::CR],
         SamplesRecYCbCr,
@@ -625,16 +641,19 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
 
 
 
-void xAdvancedEncoder::xInvProcess(uint16* TmpSamples, const int16* CoeffsQuantScanBlockV, const xQuantizer& Quantizer)
+void xAdvancedEncoder::xInvProcess(uint16* TmpSamples, const int16* CoeffsQuantScanBlock, const xQuantizer& Quantizer)
 {
     PMBB_ALIGN_JPEG_BLK int16  TmpQuantCoeffs[c_BA];
     PMBB_ALIGN_JPEG_BLK int16  TmpTransCoeffs[c_BA];
 
-    xScan::InvScan(TmpQuantCoeffs, CoeffsQuantScanBlockV);
+    xScan::InvScan(TmpQuantCoeffs, CoeffsQuantScanBlock);
     Quantizer.InvScale(TmpTransCoeffs, TmpQuantCoeffs);
-    TmpTransCoeffs[0] += xTransformConstants::c_InvDcCorr; //DC correction - JPEG requires 128 to be subtracted from every input sample - could be done be DC -= 
+
+    // Restore the JPEG sample level shift through DC correction
+    TmpTransCoeffs[0] += xTransformConstants::c_InvDcCorr;
     xTransform::InvTransformDCT_8x8(TmpSamples, TmpTransCoeffs);
 }
+
 
 void xAdvancedEncoder::xInvProcessRGB(uint16* DstSamples, const int16* CoeffsQuantScanBlock, const xQuantizer& Quantizer, eCmp Cmp)
 {
@@ -645,17 +664,17 @@ void xAdvancedEncoder::xInvProcessRGB(uint16* DstSamples, const int16* CoeffsQua
         return;
     }
 
-    // Temporary reconstructed chroma block
+    // Reconstruct chroma at its original sampling resolution
     PMBB_ALIGN_JPEG_BLK uint16 TmpChroma[c_BA];
-
     xInvProcess(TmpChroma, CoeffsQuantScanBlock, Quantizer);
 
     const int32 SampHorY = m_SampFactorHor[(int32)eCmp::LM];
     const int32 SampVerY = m_SampFactorVer[(int32)eCmp::LM];
 
+    // Upsample chroma directly into contiguous 8x8 blocks
     switch (m_ChromaFormat)
     {
-        case eCrF::CF422:
+        case eCrF::CF422: // Expand each 4x8 region into an 8x8 block
         {
             for (int32 H = 0; H < SampHorY; H++)
             {
@@ -667,7 +686,7 @@ void xAdvancedEncoder::xInvProcessRGB(uint16* DstSamples, const int16* CoeffsQua
             break;
         }
 
-        case eCrF::CF420:
+        case eCrF::CF420: // Expand each 4x4 region into an 8x8 block
         {
             for (int32 V = 0; V < SampVerY; V++)
             {
@@ -683,26 +702,25 @@ void xAdvancedEncoder::xInvProcessRGB(uint16* DstSamples, const int16* CoeffsQua
             break;
         }
     }
-
 }
-
-
 
 
 void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan, uint16* const SamplesRecYCbCr[3], const uint16* const SamplesOrgRGB[3], const xCmpCandtParams& Params) {
     const int16* const CoeffsQuantScanBlock = Params.CoeffsQuantScanBlock;
 
+    // Skip optimization if all AC coefficients are zero
     const int32 LastNonZero = xEntropyUtils::findLastNonZero(CoeffsQuantScanBlock);
     if (LastNonZero == 0) { memcpy(OptCoeffQuantScan, CoeffsQuantScanBlock, c_BA * sizeof(int16)); return; } //only DC - nothing to do here
 
+    // Quantizer and Huffman table identifiers for the current component
     const xQuantizer& Quantizer = m_QuantMain.getQuantizer(m_SOF.getQuantTableId(Params.Cmp));
     const int32 EntropyIdDC = m_SOS.getEntropyIdDC(Params.Cmp);
     const int32 EntropyIdAC = m_SOS.getEntropyIdAC(Params.Cmp);
 
+    // DC remains unchanged during AC coefficient optimization
     const int32 BitsDC = m_EntropyHuffEst.EstimateBlockDC(CoeffsQuantScanBlock, Params.LastDC, EntropyIdDC);
-    const int32 InitialBits_AC = m_EntropyHuffEst.EstimateBlockAC(CoeffsQuantScanBlock, EntropyIdAC);
-
-    const int32 InitialBits = BitsDC + InitialBits_AC;
+    const int32 InitialBitsAC = m_EntropyHuffEst.EstimateBlockAC(CoeffsQuantScanBlock, EntropyIdAC);
+    const int32 InitialBits = BitsDC + InitialBitsAC;
 
     // Block offset within the MCU
     const int32 BlockOffset = Params.BlockIdxInMCU * c_BA;
@@ -710,9 +728,8 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
     // Destination for reconstructed samples
     uint16* const TmpSamplesTestedBlock = SamplesRecYCbCr[(int32)Params.Cmp] + BlockOffset;
 
-    // Number of samples affected by the tested block
+    // Luma affects one 8x8 block, while chroma affects the entire MCU
     const int32 NumYBlocks = m_SampFactorHor[(int32)eCmp::LM] * m_SampFactorVer[(int32)eCmp::LM];
-
     const int32 DistArea = Params.Cmp == eCmp::LM ? c_BA : NumYBlocks * c_BA;
 
     // Reconstructed samples of the affected area
@@ -731,14 +748,15 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
         SamplesOrgRGB[(int32)eCmp::B] + BlockOffset
     };
 
-
+    // Initial RD cost based on weighted RGB distortion and estimated YCbCr bits
     const flt64 InitialDist = xCalcDistRGB(DistRecYCbCr, DistOrgRGB, DistArea);
     flt64  BestCost = InitialDist + m_LambdaRGB * (flt64)InitialBits;
 
-
+    // Working copy of quantized coefficients for candidate evaluation
     PMBB_ALIGN_JPEG_BLK int16 TmpCoeffsQuantScan[c_BA];
     memcpy(TmpCoeffsQuantScan, CoeffsQuantScanBlock, c_BA * sizeof(int16));
 
+    // Optimize AC coefficients in reverse scan order
     for (int32 PassIdx = 0; PassIdx < m_NumOptPassesBlock; PassIdx++)
     {
         for (int32 i = LastNonZero; i >= 1; i--)
@@ -748,63 +766,69 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
 
             int16 BestCoeff = OrgCoeff;
 
+            // Evaluate the RD cost of a candidate coefficient
             const auto TestCandidate = [&](int16 Candidate)
-                {
-                    TmpCoeffsQuantScan[i] = Candidate;
-                    const int32  CurrBits = BitsDC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, EntropyIdAC);
-                    xInvProcessRGB(TmpSamplesTestedBlock, TmpCoeffsQuantScan, Quantizer, Params.Cmp);
-                    const flt64 CurrDist = xCalcDistRGB(DistRecYCbCr, DistOrgRGB, DistArea);
-                    const flt64 CurrCost = CurrDist + m_LambdaRGB * (flt64)CurrBits;
-                    if (CurrCost < BestCost)
-                    {
-                        BestCost = CurrCost;
-                        BestCoeff = Candidate;
-                    }
-                };
+            {
+                TmpCoeffsQuantScan[i] = Candidate;
+                const int32  CurrBits = BitsDC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, EntropyIdAC);
+                xInvProcessRGB(TmpSamplesTestedBlock, TmpCoeffsQuantScan, Quantizer, Params.Cmp);
+                const flt64 CurrDist = xCalcDistRGB(DistRecYCbCr, DistOrgRGB, DistArea);
+                const flt64 CurrCost = CurrDist + m_LambdaRGB * (flt64)CurrBits;
 
+                if (CurrCost < BestCost)
+                {
+                    BestCost = CurrCost;
+                    BestCoeff = Candidate;
+                }
+            };
+
+            // Test zero and adjacent coefficient values without duplicates
 			if (OrgCoeff !=  0) { TestCandidate(0); }
             if (OrgCoeff != -1) { TestCandidate(OrgCoeff + 1); }
             if (OrgCoeff != +1) { TestCandidate(OrgCoeff - 1); }
 
+            // Retain the best coefficient for subsequent evaluations
             TmpCoeffsQuantScan[i] = BestCoeff;
         }
     }
+    // Store the optimized quantized coefficients
     memcpy(OptCoeffQuantScan, TmpCoeffsQuantScan, c_BA * sizeof(int16));
 
-    if (Params.Cmp != eCmp::CR)
-    {
-        xInvProcessRGB(TmpSamplesTestedBlock, OptCoeffQuantScan, Quantizer, Params.Cmp);
-    }
+    // Restore the best reconstruction for subsequent component optimization.
+    // Cr is optimized last, so its final reconstruction is unnecessary.
+    if (Params.Cmp != eCmp::CR){ xInvProcessRGB(TmpSamplesTestedBlock, OptCoeffQuantScan, Quantizer, Params.Cmp); }
 }
 
 
-flt64 xAdvancedEncoder::xCalcDistRGB(const uint16* const SamplesRecYCbCr[3], const uint16* const SamplesOrgRGB[3], const int32 DistArea) {
+flt64 xAdvancedEncoder::xCalcDistRGB(const uint16* const SamplesRecYCbCr[3], const uint16* const SamplesOrgRGB[3], const int32 DistArea)
+{
+    // Reconstructed full-resolution YCbCr samples of the affected area
     const uint16* Y = SamplesRecYCbCr[(int32)eCmp::LM];
     const uint16* Cb = SamplesRecYCbCr[(int32)eCmp::CB];
     const uint16* Cr = SamplesRecYCbCr[(int32)eCmp::CR];
 
-
+    // Temporary buffers for reconstructed RGB samples
     PMBB_ALIGN_JPEG_BLK uint16 RecR[xJPEG_Constants::c_MaxMCU_Area];
     PMBB_ALIGN_JPEG_BLK uint16 RecG[xJPEG_Constants::c_MaxMCU_Area];
     PMBB_ALIGN_JPEG_BLK uint16 RecB[xJPEG_Constants::c_MaxMCU_Area];
+
+    // Process contiguous block-ordered samples as a single row
     xColorSpace::ConvertYCbCr2RGB(RecR, RecG, RecB, Y, Cb, Cr, DistArea, DistArea, DistArea, 1, m_BitDepth, eClrSpcLC::JPEG);
 
     const uint16* SamplesRecRGB[3] = { RecR, RecG, RecB };
 
-    uint64V4 DistsRGB = xMakeVec4<uint64>(0);
-
-    // Calculate SSD for each RGB component
+    // Calculate SSD for each RGB component and weighted sum of RGB component distortions
+    flt64 DistRGB = 0.0;
     for (int32 CmpIdx = 0; CmpIdx < m_NumOfComponents; CmpIdx++)
     {
-        DistsRGB[CmpIdx] = xDistortion::CalcSSD(SamplesOrgRGB[CmpIdx], SamplesRecRGB[CmpIdx], DistArea, m_BitDepth);
-    }
+        const uint64 Dist = xDistortion::CalcSSD(
+            SamplesOrgRGB[CmpIdx],
+            SamplesRecRGB[CmpIdx],
+            DistArea,
+            m_BitDepth);
 
-    flt64 DistRGB = 0.0;
-    for(int32 CmpIdx = 0; CmpIdx < m_NumOfComponents; CmpIdx++)
-    {
-      DistRGB += m_WeightsRGB[CmpIdx] * (flt64)DistsRGB[CmpIdx];
+        DistRGB += m_WeightsRGB[CmpIdx] * (flt64)Dist;
     }
-
     return DistRGB;
 }
 
