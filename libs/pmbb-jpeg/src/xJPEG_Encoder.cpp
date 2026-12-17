@@ -335,7 +335,7 @@ void xAdvancedEncoder::xEncodePictureWithRGB(xByteBuffer* OutputBuffer, const xP
     {
         uint64 TPo0 = m_GatherTimeStats ? xTSC() : 0;
 
-        if (m_OptQuantCoeffs) { xOptQuantPicRGB(m_CmpCoeffsQuantScanOpt, ConstCmpCoeffsQuantScan, ConstCmpCoeffsTransOrg, PictureRGB); }
+        if (m_OptQuantCoeffs) { xOptQuantPicRGB(m_CmpCoeffsQuantScanOpt, ConstCmpCoeffsQuantScan, PictureRGB); }
 
         uint64 TPo1 = m_GatherTimeStats ? xTSC() : 0;
 
@@ -382,7 +382,7 @@ void xAdvancedEncoder::xEncodePictureWithRGB(xByteBuffer* OutputBuffer, const xP
 
 // -----------------------------------------------------------------------------------------------------------------
 
-void xAdvancedEncoder::xOptQuantHuffPicRGB(int16* OptCoeffsQuantScanV[], const int16* CoeffsQuantScanV[], const int16* CoeffsTransOrgV[], const xPicP* PictureRGB)
+void xAdvancedEncoder::xOptQuantHuffPicRGB(int16* OptCoeffsQuantScanV[], const int16* CoeffsQuantScanV[], const xPicP* PictureRGB)
 {
     if (m_RestartInterval == 0)
     {
@@ -390,9 +390,9 @@ void xAdvancedEncoder::xOptQuantHuffPicRGB(int16* OptCoeffsQuantScanV[], const i
         {
             const int32 MCU_IdxFirst = MCU_RowIdx * m_NumMCUsInWidth;
             const int32 MCU_IdxLast = MCU_IdxFirst + m_NumMCUsInWidth - 1;
-            m_ThPI.storeTask([this, &OptCoeffsQuantScanV, &CoeffsQuantScanV, &CoeffsTransOrgV, &PictureRGB, MCU_IdxFirst, MCU_IdxLast](int32 /*ThIdx*/)
+            m_ThPI.storeTask([this, &OptCoeffsQuantScanV, &CoeffsQuantScanV, &PictureRGB, MCU_IdxFirst, MCU_IdxLast](int32 /*ThIdx*/)
                 {
-                    xOptQuantHuffSlcRGB(OptCoeffsQuantScanV, CoeffsQuantScanV, CoeffsTransOrgV, PictureRGB, MCU_IdxFirst, MCU_IdxLast);
+                    xOptQuantHuffSlcRGB(OptCoeffsQuantScanV, CoeffsQuantScanV, PictureRGB, MCU_IdxFirst, MCU_IdxLast);
                 });
         }
     }
@@ -402,9 +402,9 @@ void xAdvancedEncoder::xOptQuantHuffPicRGB(int16* OptCoeffsQuantScanV[], const i
         {
             const int32 MCU_IdxFirst = SliceIdx * m_RestartInterval;
             const int32 MCU_IdxLast = xMin(m_NumMCUsInArea, MCU_IdxFirst + m_RestartInterval) - 1;
-            m_ThPI.storeTask([this, &OptCoeffsQuantScanV, &CoeffsQuantScanV, &CoeffsTransOrgV, &PictureRGB, MCU_IdxFirst, MCU_IdxLast](int32 /*ThIdx*/)
+            m_ThPI.storeTask([this, &OptCoeffsQuantScanV, &CoeffsQuantScanV, &PictureRGB, MCU_IdxFirst, MCU_IdxLast](int32 /*ThIdx*/)
                 {
-                    xOptQuantHuffSlcRGB(OptCoeffsQuantScanV, CoeffsQuantScanV, CoeffsTransOrgV, PictureRGB, MCU_IdxFirst, MCU_IdxLast);
+                    xOptQuantHuffSlcRGB(OptCoeffsQuantScanV, CoeffsQuantScanV, PictureRGB, MCU_IdxFirst, MCU_IdxLast);
                 });
         }
     }
@@ -412,7 +412,7 @@ void xAdvancedEncoder::xOptQuantHuffPicRGB(int16* OptCoeffsQuantScanV[], const i
 }
 
 
-void xAdvancedEncoder::xOptQuantHuffSlcRGB(int16* OptCoeffsQuantScanYCbCr[], const int16* CoeffsQuantScanYCbCr[], const int16* CoeffsTransOrgYCbCr[], const xPicP* PictureRGB, int32 MCU_IdxFirst, int32 MCU_IdxLast){
+void xAdvancedEncoder::xOptQuantHuffSlcRGB(int16* OptCoeffsQuantScanYCbCr[], const int16* CoeffsQuantScanYCbCr[], const xPicP* PictureRGB, int32 MCU_IdxFirst, int32 MCU_IdxLast){
     // RGB
     const uint16* RGBPtrV[] = { PictureRGB->getAddr(eCmp::R), PictureRGB->getAddr(eCmp::G), PictureRGB->getAddr(eCmp::B), nullptr };
     const int32   StrideRGB = PictureRGB->getStride(); // last one
@@ -421,12 +421,12 @@ void xAdvancedEncoder::xOptQuantHuffSlcRGB(int16* OptCoeffsQuantScanYCbCr[], con
     //loop over MCUs
     for (int32 MCU_Idx = MCU_IdxFirst; MCU_Idx <= MCU_IdxLast; MCU_Idx++)
     {
-        xOptQuantHuffMCURGB(OptCoeffsQuantScanYCbCr, CoeffsQuantScanYCbCr, CoeffsTransOrgYCbCr, RGBPtrV, StrideRGB, MCU_Idx);
+        xOptQuantHuffMCURGB(OptCoeffsQuantScanYCbCr, CoeffsQuantScanYCbCr, RGBPtrV, StrideRGB, MCU_Idx);
     }
 }
 
 
-void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const int16* CoeffsQuantScanV[], const int16* CoeffsTransOrgV[] /*apprx*/, const uint16* RGBPtrV[], const int32 StrideRGB, int32 MCU_Idx)
+void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const int16* CoeffsQuantScanV[], const uint16* RGBPtrV[], const int32 StrideRGB, int32 MCU_Idx)
 {
     //calculate MCU position
     const int32 MCU_PosV = MCU_Idx / m_NumMCUsInWidth; // index / amount_in_row -> pos in MCU_rows
