@@ -459,19 +459,6 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
         SamplesOrgRGBBuffer[2]
     };
 
-
-
-    //for (int32 RGBIdx = 0; RGBIdx < m_NumOfComponents; RGBIdx++){
-    //    const uint16* RGBPtr = RGBPtrV[RGBIdx];
-    //    // (x0, y0) = (0, 0) + starting_sample_y * margin + starting_sample_x
-    //    const uint16* MCUPtr = RGBPtr + MCU_InPic_PosV * StrideRGB + MCU_InPic_PosH;
-
-
-    //    if (MCU_InPic_ResV >= MCU_Height && MCU_InPic_ResH >= MCU_Width) {loadEntireArea(SamplesOrgRGB[RGBIdx], MCUPtr, StrideRGB, MCU_Width, MCU_Height);}
-    //    else if (MCU_InPic_ResV > 0 && MCU_InPic_ResH > 0) {loadExtendArea(SamplesOrgRGB[RGBIdx], MCUPtr, StrideRGB, MCU_Width, MCU_Height, xMin(MCU_InPic_ResH, MCU_Width), xMin(MCU_InPic_ResV, MCU_Height));}
-    //    else { zeroEntireArea(SamplesOrgRGB[RGBIdx], MCU_Width, MCU_Height); } //nie ma potrzeby - całe MCU nigdy nie będzie wystawać poza obraz
-    //}
-
     // Load original RGB samples in 8x8 block order
     const int32 SampHorY = m_SampFactorHor[(int32)eCmp::LM];
     const int32 SampVerY = m_SampFactorVer[(int32)eCmp::LM];
@@ -722,76 +709,70 @@ flt64 xAdvancedEncoder::xCalcDistRGB(const uint16* const SamplesRecYCbCr[3], con
     const uint16* Cb = SamplesRecYCbCr[(int32)eCmp::CB];
     const uint16* Cr = SamplesRecYCbCr[(int32)eCmp::CR];
 
-
     const int32 SampHorY = m_SampFactorHor[(int32)eCmp::LM]; 
     const int32 SampVerY = m_SampFactorVer[(int32)eCmp::LM]; 
 
-    const int32 MCU_Width  = c_BS * SampHorY; //m_Log2MCUsWidth [eCmp::LM]
-    const int32 MCU_Height = c_BS * SampVerY; //m_Log2MCUsHeight[eCmp::LM]
+    const int32 NumYBlocks = SampHorY * SampVerY;
+    const int32 MCU_Area = NumYBlocks * c_BA;
 
 
-    PMBB_ALIGN_JPEG_BLK uint16 Y_MCU [4 * c_BA];
     PMBB_ALIGN_JPEG_BLK uint16 Cb_MCU[4 * c_BA];
     PMBB_ALIGN_JPEG_BLK uint16 Cr_MCU[4 * c_BA];
 
-    for (int32 V = 0; V < SampVerY; V++) //ASK czy tu potrzebujemy kopiować lumę ?
-    {
-        for (int32 H = 0; H < SampHorY; H++)
-        {
-            const int32 YBlockIdx = V * SampHorY + H;
-            const uint16* SrcYBlock = Y + YBlockIdx * c_BA;
-            uint16* DstYBlock = Y_MCU + V * c_BS * MCU_Width + H * c_BS;
-            storeEntireArea(DstYBlock, SrcYBlock, c_BS, c_BS, MCU_Width);
-        }
-    }
-
+    const uint16* CbFull = Cb;
+    const uint16* CrFull = Cr;
 
     switch(m_ChromaFormat)
     {
     case eCrF::CF444:
-      memcpy(Cb_MCU, Cb, c_BA * sizeof(uint16));
-      memcpy(Cr_MCU, Cr, c_BA * sizeof(uint16));
-      break;
+        break;
     case eCrF::CF422:
-      xPixelOps::UpsampleH(Cb_MCU, Cb, MCU_Width, c_BS, MCU_Width, MCU_Height);
-      xPixelOps::UpsampleH(Cr_MCU, Cr, MCU_Width, c_BS, MCU_Width, MCU_Height);
-      break;
+    {
+        for (int32 H = 0; H < SampHorY; H++)
+        {
+            const int32 SrcOffset = H * (c_BS / 2);
+            const int32 DstOffset = H * c_BA;
+
+            xPixelOps::UpsampleH(Cb_MCU + DstOffset, Cb + SrcOffset,c_BS, c_BS, c_BS, c_BS);
+            xPixelOps::UpsampleH(Cr_MCU + DstOffset, Cr + SrcOffset,c_BS, c_BS, c_BS, c_BS);
+        }
+        CbFull = Cb_MCU;
+        CrFull = Cr_MCU;
+        break;
+    }
     case eCrF::CF420:
-      xPixelOps::UpsampleHV(Cb_MCU, Cb, MCU_Width, c_BS, MCU_Width, MCU_Height);
-      xPixelOps::UpsampleHV(Cr_MCU, Cr, MCU_Width, c_BS, MCU_Width, MCU_Height);
-      break;
+    {
+        for (int32 V = 0; V < SampVerY; V++)
+        {
+            for (int32 H = 0; H < SampHorY; H++)
+            {
+                const int32 BlockIdx = V * SampHorY + H;
+                const int32 SrcOffset = V * (c_BS / 2) * c_BS + H * (c_BS / 2);
+                const int32 DstOffset = BlockIdx * c_BA;
+
+                xPixelOps::UpsampleHV(Cb_MCU + DstOffset, Cb + SrcOffset,c_BS, c_BS, c_BS, c_BS);
+                xPixelOps::UpsampleHV(Cr_MCU + DstOffset, Cr + SrcOffset,c_BS, c_BS, c_BS, c_BS);
+            }
+        }
+        CbFull = Cb_MCU;
+        CrFull = Cr_MCU;
+        break;
+    }
     }
 
     PMBB_ALIGN_JPEG_BLK uint16 RecR[4*c_BA];
     PMBB_ALIGN_JPEG_BLK uint16 RecG[4*c_BA];
     PMBB_ALIGN_JPEG_BLK uint16 RecB[4*c_BA];
-    xColorSpace::ConvertYCbCr2RGB(RecR, RecG, RecB, Y_MCU, Cb_MCU, Cr_MCU, MCU_Width, MCU_Width, MCU_Width, MCU_Height, m_BitDepth, eClrSpcLC::JPEG);    
+    xColorSpace::ConvertYCbCr2RGB(RecR, RecG, RecB, Y, CbFull, CrFull, MCU_Area, MCU_Area, MCU_Area, 1, m_BitDepth, eClrSpcLC::JPEG);
 
     const uint16* SamplesRecRGB[3] = { RecR, RecG, RecB };
 
     uint64V4 DistsRGB = xMakeVec4<uint64>(0);
 
-    // Calculate SSD between block-ordered original samples
-    // and raster-ordered reconstructed samples
-    for (int32 V = 0; V < SampVerY; V++)
+    // Calculate SSD for each RGB component
+    for (int32 CmpIdx = 0; CmpIdx < m_NumOfComponents; CmpIdx++)
     {
-        for (int32 H = 0; H < SampHorY; H++)
-        {
-            const int32 BlockIdx = V * SampHorY + H;
-
-            const int32 OrgOffset = BlockIdx * c_BA;
-            const int32 RecOffset = V * c_BS * MCU_Width + H * c_BS;
-
-            for (int32 CmpIdx = 0; CmpIdx < m_NumOfComponents; CmpIdx++)
-            {
-                DistsRGB[CmpIdx] += xDistortion::CalcSSD(
-                    SamplesOrgRGB[CmpIdx] + OrgOffset,
-                    SamplesRecRGB[CmpIdx] + RecOffset,
-                    c_BS, MCU_Width,
-                    c_BS, c_BS,
-                    m_BitDepth);
-            }
-        }
+        DistsRGB[CmpIdx] = xDistortion::CalcSSD(SamplesOrgRGB[CmpIdx], SamplesRecRGB[CmpIdx], MCU_Area, m_BitDepth);
     }
 
     flt64 DistRGB = 0.0;
