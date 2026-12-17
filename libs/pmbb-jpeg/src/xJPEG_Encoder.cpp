@@ -500,19 +500,17 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
     const int32 LastDC_Cb = FirstInSlc ? 0 : CoeffsQuantScanV[1][CoeffOffset - c_BA];
     const int32 LastDC_Cr = FirstInSlc ? 0 : CoeffsQuantScanV[2][CoeffOffset - c_BA];
 
-    const int32 NumberBlockInMCU = 0;
-
     const xCmpCandtParams Params_Cb{
         eCmp::CB,
         CoeffsQuantScanBlockV[(int32)eCmp::CB],
-        NumberBlockInMCU,
+		0, // Single Cb block per MCU
         LastDC_Cb
     };
 
     const xCmpCandtParams Params_Cr{
         eCmp::CR,
         CoeffsQuantScanBlockV[(int32)eCmp::CR],
-        NumberBlockInMCU,
+        0, // Single Cr block per MCU
         LastDC_Cr
     };
 
@@ -549,12 +547,16 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
         const bool FirstInSlc_Y = BlockIdx == 0 || (m_RestartInterval > 0 && MCU_Idx % m_RestartInterval == 0);
         const int32 LastDC_Y = FirstInSlc_Y ? 0 : CoeffsQuantScanV[0][CoeffOffset_Y - c_BA];
 
-        int16* OptCoeffsQuantScanY = OptCoeffsQuantScanBlockV[(int32)eCmp::LM] + YBlockInMCU * c_BA;
+        // Local block offset within the MCU
+        const int32 BlockOffset = YBlockInMCU * c_BA;
 
+        // Input and output coefficients of the current Y block
+        const int16* CoeffsQuantScanY = CoeffsQuantScanBlockV[(int32)eCmp::LM] + BlockOffset;
+        int16* OptCoeffsQuantScanY = OptCoeffsQuantScanBlockV[(int32)eCmp::LM] + BlockOffset;
 
         const xCmpCandtParams Params_Y{
             eCmp::LM,
-            CoeffsQuantScanBlockV[(int32)eCmp::LM],
+            CoeffsQuantScanY,
             YBlockInMCU,
             LastDC_Y
          };
@@ -599,7 +601,7 @@ void xAdvancedEncoder::xInvProcess(uint16* TmpSamples, const int16* CoeffsQuantS
 
 
 void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan, uint16* const SamplesRecYCbCr[3], const uint16* const SamplesOrgRGB[3], const xCmpCandtParams& Params) {
-    const int16* CoeffsQuantScanBlock = Params.CoeffsQuantScanBlockV + Params.NumberBlockInMCU * c_BA;
+    const int16* CoeffsQuantScanBlock = Params.CoeffsQuantScanBlock;
 
     int32 LastNonZero = xEntropyUtils::findLastNonZero(CoeffsQuantScanBlock);
     if (LastNonZero == 0) { memcpy(OptCoeffQuantScan, CoeffsQuantScanBlock, c_BA * sizeof(int16)); return; } //only DC - nothing to do here
@@ -613,7 +615,7 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
 
     int32 BestBits = BitsCandtCmp_DC + BitsCandtCmp_AC;
 
-    uint16* const TmpSamplesTestedBlock = SamplesRecYCbCr[(int32)Params.Cmp] + Params.NumberBlockInMCU * c_BA;
+    uint16* const TmpSamplesTestedBlock = SamplesRecYCbCr[(int32)Params.Cmp] + Params.BlockIdxInMCU * c_BA;
 
     uint64 BestDist = xCalcDistRGB(SamplesRecYCbCr, SamplesOrgRGB);
     flt64  BestCost = (flt64)BestDist + m_LambdaRGB * (flt64)BestBits;

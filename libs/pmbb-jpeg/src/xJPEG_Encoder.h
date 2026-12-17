@@ -161,9 +161,9 @@ protected:
      struct xCmpCandtParams
      {
          const eCmp         Cmp;
-         const int16*       CoeffsQuantScanBlockV;
-         const int32        NumberBlockInMCU;
-         int32              LastDC;
+         const int16*       CoeffsQuantScanBlock;
+         const int32        BlockIdxInMCU;
+         const int32        LastDC;
      };
   
   
