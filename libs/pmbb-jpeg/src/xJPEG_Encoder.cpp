@@ -1261,16 +1261,16 @@ int64V4 xAdvancedEncoder::xCalcDistPicSSDRGB(const xPicYUV* Tst, const xPicP* Re
     }
     else if (ChromaFormat == eCrF::CF422)
     {
-        xPixelOps::UpsampleH(CbBufferPtr, Cb, Width, Cb_Stride, Width, Height);
-        xPixelOps::UpsampleH(CrBufferPtr, Cr, Width, Cr_Stride, Width, Height);
+        xPixelOps::UpsampleH(CbBufferPtr, Cb, Y_Stride, Cb_Stride, Width, Height);
+        xPixelOps::UpsampleH(CrBufferPtr, Cr, Y_Stride, Cr_Stride, Width, Height);
 
         CbFull = CbBufferPtr;
         CrFull = CrBufferPtr;
     }
     else if (ChromaFormat == eCrF::CF420)
     {
-        xPixelOps::UpsampleHV(CbBufferPtr, Cb, Width, Cb_Stride, Width, Height);
-        xPixelOps::UpsampleHV(CrBufferPtr, Cr, Width, Cr_Stride, Width, Height);
+        xPixelOps::UpsampleHV(CbBufferPtr, Cb, Y_Stride, Cb_Stride, Width, Height);
+        xPixelOps::UpsampleHV(CrBufferPtr, Cr, Y_Stride, Cr_Stride, Width, Height);
 
         CbFull = CbBufferPtr;
         CrFull = CrBufferPtr;
