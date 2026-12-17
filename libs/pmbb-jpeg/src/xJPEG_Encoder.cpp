@@ -437,7 +437,7 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
     //V = 0     0   1   2   3
     //V = 1     4   5   6   7
     //V = 2     8   9  10  11
-    // Load original RGB samples in 8x8 block order
+    
     const int32 SampHorY = m_SampFactorHor[(int32)eCmp::LM];
     const int32 SampVerY = m_SampFactorVer[(int32)eCmp::LM];
 
@@ -461,7 +461,7 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
         SamplesOrgRGBBuffer[(int32)eCmp::B]
     };
     
-
+    // Load original RGB samples in 8x8 block order
     for (int32 V = 0; V < SampVerY; V++)
     {
         for (int32 H = 0; H < SampHorY; H++)
@@ -690,19 +690,19 @@ void xAdvancedEncoder::xInvProcessRGB(uint16* DstSamples, const int16* CoeffsQua
 
 
 void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan, uint16* const SamplesRecYCbCr[3], const uint16* const SamplesOrgRGB[3], const xCmpCandtParams& Params) {
-    const int16* CoeffsQuantScanBlock = Params.CoeffsQuantScanBlock;
+    const int16* const CoeffsQuantScanBlock = Params.CoeffsQuantScanBlock;
 
-    int32 LastNonZero = xEntropyUtils::findLastNonZero(CoeffsQuantScanBlock);
+    const int32 LastNonZero = xEntropyUtils::findLastNonZero(CoeffsQuantScanBlock);
     if (LastNonZero == 0) { memcpy(OptCoeffQuantScan, CoeffsQuantScanBlock, c_BA * sizeof(int16)); return; } //only DC - nothing to do here
 
     const xQuantizer& Quantizer = m_QuantMain.getQuantizer(m_SOF.getQuantTableId(Params.Cmp));
     const int32 EntropyIdDC = m_SOS.getEntropyIdDC(Params.Cmp);
     const int32 EntropyIdAC = m_SOS.getEntropyIdAC(Params.Cmp);
 
-    const int32 BitsCandtCmp_DC = m_EntropyHuffEst.EstimateBlockDC(CoeffsQuantScanBlock, Params.LastDC, EntropyIdDC);
-    const int32 BitsCandtCmp_AC = m_EntropyHuffEst.EstimateBlockAC(CoeffsQuantScanBlock, EntropyIdAC);
+    const int32 BitsDC = m_EntropyHuffEst.EstimateBlockDC(CoeffsQuantScanBlock, Params.LastDC, EntropyIdDC);
+    const int32 InitialBits_AC = m_EntropyHuffEst.EstimateBlockAC(CoeffsQuantScanBlock, EntropyIdAC);
 
-    int32 BestBits = BitsCandtCmp_DC + BitsCandtCmp_AC;
+    const int32 InitialBits = BitsDC + InitialBits_AC;
 
     // Block offset within the MCU
     const int32 BlockOffset = Params.BlockIdxInMCU * c_BA;
@@ -732,8 +732,8 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
     };
 
 
-    const flt64 BestDist = xCalcDistRGB(DistRecYCbCr, DistOrgRGB, DistArea);
-    flt64  BestCost = BestDist + m_LambdaRGB * (flt64)BestBits;
+    const flt64 InitialDist = xCalcDistRGB(DistRecYCbCr, DistOrgRGB, DistArea);
+    flt64  BestCost = InitialDist + m_LambdaRGB * (flt64)InitialBits;
 
 
     PMBB_ALIGN_JPEG_BLK int16 TmpCoeffsQuantScan[c_BA];
@@ -751,13 +751,12 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
             const auto TestCandidate = [&](int16 Candidate)
                 {
                     TmpCoeffsQuantScan[i] = Candidate;
-                    const int32  CurrBits = BitsCandtCmp_DC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, EntropyIdAC);
+                    const int32  CurrBits = BitsDC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, EntropyIdAC);
                     xInvProcessRGB(TmpSamplesTestedBlock, TmpCoeffsQuantScan, Quantizer, Params.Cmp);
                     const flt64 CurrDist = xCalcDistRGB(DistRecYCbCr, DistOrgRGB, DistArea);
                     const flt64 CurrCost = CurrDist + m_LambdaRGB * (flt64)CurrBits;
                     if (CurrCost < BestCost)
                     {
-                        BestBits = CurrBits;
                         BestCost = CurrCost;
                         BestCoeff = Candidate;
                     }
