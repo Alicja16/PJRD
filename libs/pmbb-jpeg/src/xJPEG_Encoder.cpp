@@ -461,15 +461,68 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
 
 
 
-    for (int32 RGBIdx = 0; RGBIdx < m_NumOfComponents; RGBIdx++){
-        const uint16* RGBPtr = RGBPtrV[RGBIdx];
-        // (x0, y0) = (0, 0) + starting_sample_y * margin + starting_sample_x
-        const uint16* MCUPtr = RGBPtr + MCU_InPic_PosV * StrideRGB + MCU_InPic_PosH;
+    //for (int32 RGBIdx = 0; RGBIdx < m_NumOfComponents; RGBIdx++){
+    //    const uint16* RGBPtr = RGBPtrV[RGBIdx];
+    //    // (x0, y0) = (0, 0) + starting_sample_y * margin + starting_sample_x
+    //    const uint16* MCUPtr = RGBPtr + MCU_InPic_PosV * StrideRGB + MCU_InPic_PosH;
 
 
-        if (MCU_InPic_ResV >= MCU_Height && MCU_InPic_ResH >= MCU_Width) {loadEntireArea(SamplesOrgRGB[RGBIdx], MCUPtr, StrideRGB, MCU_Width, MCU_Height);}
-        else if (MCU_InPic_ResV > 0 && MCU_InPic_ResH > 0) {loadExtendArea(SamplesOrgRGB[RGBIdx], MCUPtr, StrideRGB, MCU_Width, MCU_Height, xMin(MCU_InPic_ResH, MCU_Width), xMin(MCU_InPic_ResV, MCU_Height));}
-        else { zeroEntireArea(SamplesOrgRGB[RGBIdx], MCU_Width, MCU_Height); } //nie ma potrzeby - całe MCU nigdy nie będzie wystawać poza obraz
+    //    if (MCU_InPic_ResV >= MCU_Height && MCU_InPic_ResH >= MCU_Width) {loadEntireArea(SamplesOrgRGB[RGBIdx], MCUPtr, StrideRGB, MCU_Width, MCU_Height);}
+    //    else if (MCU_InPic_ResV > 0 && MCU_InPic_ResH > 0) {loadExtendArea(SamplesOrgRGB[RGBIdx], MCUPtr, StrideRGB, MCU_Width, MCU_Height, xMin(MCU_InPic_ResH, MCU_Width), xMin(MCU_InPic_ResV, MCU_Height));}
+    //    else { zeroEntireArea(SamplesOrgRGB[RGBIdx], MCU_Width, MCU_Height); } //nie ma potrzeby - całe MCU nigdy nie będzie wystawać poza obraz
+    //}
+
+    // Load original RGB samples in 8x8 block order
+    const int32 SampHorY = m_SampFactorHor[(int32)eCmp::LM];
+    const int32 SampVerY = m_SampFactorVer[(int32)eCmp::LM];
+
+    for (int32 V = 0; V < SampVerY; V++)
+    {
+        for (int32 H = 0; H < SampHorY; H++)
+        {
+            const int32 BlockIdx = V * SampHorY + H;
+            const int32 BlockOffset = BlockIdx * c_BA;
+
+            const int32 BlockPosH = H * c_BS;
+            const int32 BlockPosV = V * c_BS;
+
+            if (MCU_InPic_ResH <= 0 || MCU_InPic_ResV <= 0)
+            {
+                for (int32 RGBIdx = 0; RGBIdx < m_NumOfComponents; RGBIdx++)
+                {
+                    zeroEntireBlock(SamplesOrgRGB[RGBIdx] + BlockOffset);
+                }
+                continue;
+            }
+
+            // Preserve edge extension for partial MCUs
+            const int32 SrcPosH = xMin(BlockPosH, MCU_InPic_ResH - 1);
+            const int32 SrcPosV = xMin(BlockPosV, MCU_InPic_ResV - 1);
+
+            const int32 AvailableWidth = xMin(c_BS, MCU_InPic_ResH - SrcPosH);
+            const int32 AvailableHeight = xMin(c_BS, MCU_InPic_ResV - SrcPosV);
+
+            const int32 SrcOffset =
+                (MCU_InPic_PosV + SrcPosV) * StrideRGB +
+                MCU_InPic_PosH + SrcPosH;
+
+            for (int32 RGBIdx = 0; RGBIdx < m_NumOfComponents; RGBIdx++)
+            {
+                const uint16* SrcBlock = RGBPtrV[RGBIdx] + SrcOffset;
+                uint16* DstBlock = SamplesOrgRGB[RGBIdx] + BlockOffset;
+
+                if (AvailableWidth == c_BS && AvailableHeight == c_BS)
+                {
+                    loadEntireBlock(DstBlock, SrcBlock, StrideRGB);
+                }
+                else
+                {
+                    loadExtendBlock(
+                        DstBlock, SrcBlock, StrideRGB,
+                        AvailableWidth, AvailableHeight);
+                }
+            }
+        }
     }
 
     // --------------------- Planes Params ---------------------------------------------------------------------------
@@ -479,7 +532,7 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
 
 
     // Y - prep
-    const int32 NumYBlocks = m_SampFactorHor[(int32)eCmp::LM] * m_SampFactorVer[(int32)eCmp::LM];
+    const int32 NumYBlocks = SampHorY * SampVerY;
     const int32 CoeffOffset = MCU_Idx << c_L2BA;
 
     const int16* CoeffsQuantScanBlockV[3] =
@@ -715,10 +768,30 @@ flt64 xAdvancedEncoder::xCalcDistRGB(const uint16* const SamplesRecYCbCr[3], con
     xColorSpace::ConvertYCbCr2RGB(RecR, RecG, RecB, Y_MCU, Cb_MCU, Cr_MCU, MCU_Width, MCU_Width, MCU_Width, MCU_Height, m_BitDepth, eClrSpcLC::JPEG);    
 
     const uint16* SamplesRecRGB[3] = { RecR, RecG, RecB };
+
     uint64V4 DistsRGB = xMakeVec4<uint64>(0);
-    for (int32 CmpIdx = 0; CmpIdx < m_NumOfComponents; CmpIdx++)
+
+    // Calculate SSD between block-ordered original samples
+    // and raster-ordered reconstructed samples
+    for (int32 V = 0; V < SampVerY; V++)
     {
-      DistsRGB[CmpIdx] = xDistortion::CalcSSD(SamplesOrgRGB[CmpIdx], SamplesRecRGB[CmpIdx], MCU_Width, MCU_Width, MCU_Width, MCU_Height, m_BitDepth);      
+        for (int32 H = 0; H < SampHorY; H++)
+        {
+            const int32 BlockIdx = V * SampHorY + H;
+
+            const int32 OrgOffset = BlockIdx * c_BA;
+            const int32 RecOffset = V * c_BS * MCU_Width + H * c_BS;
+
+            for (int32 CmpIdx = 0; CmpIdx < m_NumOfComponents; CmpIdx++)
+            {
+                DistsRGB[CmpIdx] += xDistortion::CalcSSD(
+                    SamplesOrgRGB[CmpIdx] + OrgOffset,
+                    SamplesRecRGB[CmpIdx] + RecOffset,
+                    c_BS, MCU_Width,
+                    c_BS, c_BS,
+                    m_BitDepth);
+            }
+        }
     }
 
     flt64 DistRGB = 0.0;
