@@ -35,6 +35,14 @@ void xAdvancedEncoder::create(int32V2 PictureSize, eCrF ChromaFormat, xThreadPoo
   }
 
   m_PicRec.create(PictureSize, 8, ChromaFormat, 16);
+  m_PicRecRGB.create(PictureSize, m_BitDepth, 0); // new
+
+  // Full-resolution chroma planes for RGB reconstruction
+  if (ChromaFormat == eCrF::CF422 || ChromaFormat == eCrF::CF420)
+  {
+      m_PlaneRecCb.create(PictureSize, m_BitDepth, m_PicRec.getMargin());
+      m_PlaneRecCr.create(PictureSize, m_BitDepth, m_PicRec.getMargin());
+  }
 
   if(ThreadPool != nullptr)
   {
@@ -56,6 +64,9 @@ void xAdvancedEncoder::destroy()
 
   //m_EntropyBuffer.destroy();
   m_PicRec.destroy();
+  m_PicRecRGB.destroy(); // new
+  m_PlaneRecCb.destroy();
+  m_PlaneRecCr.destroy();
 }
 void xAdvancedEncoder::setMarkerEmit(bool EmitAPP0, bool EmitQuantTabs, bool EmitEntropyTabs)
 {
@@ -1147,6 +1158,7 @@ int64V4 xAdvancedEncoder::xEstDistPicSSD(const int16* CoeffsTransRecV[], const i
   m_ThPI.executeStoredTasks();
   return EstSSDs;
 }
+
 int64V4 xAdvancedEncoder::xCalcDistPic(const int16* CoeffsQuantScanV[], const xQuantizerSet& Quant, const xPicYUV* PictureRef)
 {
   const int16* ConstCmpCoeffsTransOrg[] = { m_CmpCoeffsTransOrg[0], m_CmpCoeffsTransOrg[1], m_CmpCoeffsTransOrg[2], m_CmpCoeffsTransOrg[3] };
@@ -1309,107 +1321,73 @@ void xAdvancedEncoder::xEstimateLambda(const xPicYUV* Picture)
 // LAMBDA - RGB
 // ====================================================================================================
 
-int64V4 xAdvancedEncoder::xCalcDistPicSSDRGB(const xPicYUV* Tst, const xPicP* Ref)
+void xAdvancedEncoder::xConvertPicYCbCr2RGB(xPicP* Dst, const xPicYUV* Src)
 {
-    const uint16* Y = Tst->getAddr(eCmp::LM);
-    const uint16* Cb = Tst->getAddr(eCmp::CB);
-    const uint16* Cr = Tst->getAddr(eCmp::CR);
+    const int32 Width  = Src->getWidth (eCmp::LM);
+    const int32 Height = Src->getHeight(eCmp::LM);
 
-    const int32 Width = Tst->getWidth(eCmp::LM);
-    const int32 Height = Tst->getHeight(eCmp::LM);
-    const int32 PlaneSize = Width * Height;
+    const uint16* Y  = Src->getAddr(eCmp::LM);
+    const uint16* Cb = Src->getAddr(eCmp::CB);
+    const uint16* Cr = Src->getAddr(eCmp::CR);
 
-    std::vector<uint16> RecSamples(3 * PlaneSize);
-    uint16* RecR = RecSamples.data();
-    uint16* RecG = RecSamples.data() + PlaneSize;
-    uint16* RecB = RecSamples.data() + 2 * PlaneSize;
+    const eCrF ChromaFormat = Src->getChromaFormat();
 
-
-    // ------------------------------------------------------------
-    // ------------------------------------------------------------
-    // UPSAMPLING CB CR 
-    // ------------------------------------------------------------
-    const int32 Y_Stride = Tst->getStride(eCmp::LM);
-    const int32 Cb_Stride = Tst->getStride(eCmp::CB);
-    const int32 Cr_Stride = Tst->getStride(eCmp::CR);
-
-    std::vector<uint16> CbBuffer(Y_Stride * Height);
-    std::vector<uint16> CrBuffer((Y_Stride * Height));
-
-    uint16* CbBufferPtr = CbBuffer.data();
-    uint16* CrBufferPtr = CrBuffer.data();
-
-    const uint16* CbFull = nullptr;
-    const uint16* CrFull = nullptr;
-
-    
-
-    //xPixelOps::UpsampleH(
-    //    Dst,
-    //    Src,
-    //    DstStride,
-    //    SrcStride,
-    //    DstWidth,
-    //    DstHeight
-    //);
-
-    const eCrF ChromaFormat = Tst->getChromaFormat();
-
-
-    if (ChromaFormat == eCrF::CF444)
+    if(ChromaFormat == eCrF::CF422)
     {
-        CbFull = Cb;
-        CrFull = Cr;
-    }
-    else if (ChromaFormat == eCrF::CF422)
-    {
-        xPixelOps::UpsampleH(CbBufferPtr, Cb, Y_Stride, Cb_Stride, Width, Height);
-        xPixelOps::UpsampleH(CrBufferPtr, Cr, Y_Stride, Cr_Stride, Width, Height);
+        xPixelOps::UpsampleH(m_PlaneRecCb.getAddr(), Cb, m_PlaneRecCb.getStride(), Src->getStride(eCmp::CB), Width, Height);
+        xPixelOps::UpsampleH(m_PlaneRecCr.getAddr(), Cr, m_PlaneRecCr.getStride(), Src->getStride(eCmp::CR), Width, Height);
 
-        CbFull = CbBufferPtr;
-        CrFull = CrBufferPtr;
+        Cb = m_PlaneRecCb.getAddr();
+        Cr = m_PlaneRecCr.getAddr();
     }
     else if (ChromaFormat == eCrF::CF420)
     {
-        xPixelOps::UpsampleHV(CbBufferPtr, Cb, Y_Stride, Cb_Stride, Width, Height);
-        xPixelOps::UpsampleHV(CrBufferPtr, Cr, Y_Stride, Cr_Stride, Width, Height);
+        xPixelOps::UpsampleHV(m_PlaneRecCb.getAddr(), Cb, m_PlaneRecCb.getStride(), Src->getStride(eCmp::CB), Width, Height);
+        xPixelOps::UpsampleHV(m_PlaneRecCr.getAddr(), Cr, m_PlaneRecCr.getStride(), Src->getStride(eCmp::CR), Width, Height);
 
-        CbFull = CbBufferPtr;
-        CrFull = CrBufferPtr;
+        Cb = m_PlaneRecCb.getAddr();
+        Cr = m_PlaneRecCr.getAddr();
     }
 
-    // ------------------------------------------------------------
-    // ------------------------------------------------------------
+    // Convert reconstructed YCbCr samples to RGB
+    xColorSpace::ConvertYCbCr2RGB
+    (
+        Dst->getAddr(eCmp::R), Dst->getAddr(eCmp::G), Dst->getAddr(eCmp::B),
+        Y, Cb, Cr,
+        Dst->getStride(), Src->getStride(eCmp::LM),
+        Width, Height, Src->getBitDepth(), eClrSpcLC::JPEG
+    );
+}
 
-    xColorSpace::ConvertYCbCr2RGB(RecR, RecG, RecB, Y, CbFull, CrFull, Width, Tst->getStride(eCmp::LM), Width, Height, 8, eClrSpcLC::JPEG);
+int64V4 xAdvancedEncoder::xCalcDistPicSSDRGB(const xPicP* Tst, const xPicP* RefRGB)
+{
+    int64V4 SSDs = xMakeVec4<int64>(0);
 
-    int64V4 DistRGB = xMakeVec4<int64>(0);
-
-    const uint16* RecRGB[3] = { RecR, RecG, RecB };
-    for (int32 CmpIdx = 0; CmpIdx < 3; CmpIdx++)
+    for (int32 CmpIdx = 0; CmpIdx < m_NumOfComponents; CmpIdx++)
     {
-        DistRGB[CmpIdx] = xDistortion::CalcSSD(
-            RecRGB[CmpIdx],
-            Ref->getAddr(eCmp(CmpIdx)),
-            Width,
-            Ref->getStride(),
-            Width,
-            Height,
-            8
+        const eCmp c = (eCmp)CmpIdx;
+
+        SSDs[CmpIdx] = xDistortion::CalcSSD(
+            Tst->getAddr(c), RefRGB->getAddr(c),
+            Tst->getStride(), RefRGB->getStride(),
+            Tst->getWidth(), Tst->getHeight(),
+            RefRGB->getBitDepth()
         );
     }
-    return DistRGB;
+    return SSDs;
 }
 
 
 int64V4 xAdvancedEncoder::xCalcDistPicRGB(const int16* CoeffsQuantScanV[], const xQuantizerSet& Quant, const xPicP* PictureRef)
 {
-    const int16* ConstCmpCoeffsTransOrg[] = { m_CmpCoeffsTransOrg[0], m_CmpCoeffsTransOrg[1], m_CmpCoeffsTransOrg[2], m_CmpCoeffsTransOrg[3] };
     const int16* ConstCmpCoeffsTransRec[] = { m_CmpCoeffsTransRec[0], m_CmpCoeffsTransRec[1], m_CmpCoeffsTransRec[2], m_CmpCoeffsTransRec[3] };
 
     xInvScanQuantPic(m_CmpCoeffsTransRec, CoeffsQuantScanV, Quant);
     xInvTransformPic(&m_PicRec, ConstCmpCoeffsTransRec);
-    int64V4 SSDs = xCalcDistPicSSDRGB(&m_PicRec, PictureRef);
+    xConvertPicYCbCr2RGB(&m_PicRecRGB, &m_PicRec);
+
+    int64V4 SSDs = xCalcDistPicSSDRGB(&m_PicRecRGB, PictureRef);
+
     return SSDs;
 }
 

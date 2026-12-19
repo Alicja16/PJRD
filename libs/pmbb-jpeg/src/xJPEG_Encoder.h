@@ -8,6 +8,7 @@
 #include "xJFIF.h"
 #include "xPicYUV.h"
 #include "xPic.h"
+#include "xPlane.h"
 #include "xJPEG_Quant.h"
 #include "xJPEG_EntropyHuffman.h"
 #include <array>
@@ -61,15 +62,16 @@ protected:
   std::vector<xEntropyHuffEncoder> m_EntropyHuffEncs;
 
   //Buffers
-  xPicYUV* m_PicYCbCr444 = nullptr;
-  xPicYUV* m_PicYCbCr4XX = nullptr;
+  xPicYUV        m_PicRec;
+  xPicP          m_PicRecRGB;
+  xPlane<uint16> m_PlaneRecCb;
+  xPlane<uint16> m_PlaneRecCr;
 
   int16*  m_CmpCoeffsTransOrg    [c_NC];
   int16*  m_CmpCoeffsTransRec    [c_NC];
   int16*  m_CmpCoeffsQuantScan   [c_NC];
   int16*  m_CmpCoeffsQuantScanAux[c_NC];
   int16*  m_CmpCoeffsQuantScanOpt[c_NC];
-  xPicYUV m_PicRec;
 
   std::vector<xByteBuffer> m_EncBuffers      ;
   std::vector<xByteBuffer> m_SliceBuffers    ;
@@ -133,7 +135,9 @@ protected:
 
   // ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ -
   // Lambda - RGB
-  int64V4 xCalcDistPicSSDRGB(const xPicYUV* Tst, const xPicP* RefRGB);
+  void    xConvertPicYCbCr2RGB(xPicP* Dst, const xPicYUV* Src);
+
+  int64V4 xCalcDistPicSSDRGB(const xPicP* Tst, const xPicP* RefRGB);
   int64V4 xEstDistPicSSDRGB(const int16* CoeffsTransOrgV[], const int16* CoeffsTransRecV[]);
   int64V4 xCalcDistPicRGB(const int16* CoeffsQuantScanV[], const xQuantizerSet& Quant, const xPicP* PictureRefRGB);
 
