@@ -168,6 +168,7 @@ protected:
          const int16*       CoeffsQuantScanBlock;
          const int32        BlockIdxInMCU;
          const int32        LastDC;
+         const int32V2      ValidMCUSize;
      };
   
   
@@ -176,7 +177,7 @@ protected:
   void   xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const int16* CoeffsQuantScanV[], const uint16* RGBPtrV[], const int32 StrideRGB, int32 MCU_Idx);
 
   void   xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan, uint16* const SamplesRecYCbCr[3], const uint16* const SamplesOrgRGB[3], const xCmpCandtParams& Params);
-  flt64  xCalcDistRGB(const uint16* const SamplesRecYCbCr[3], const uint16* const SamplesOrgRGB[3], const int32 DistArea);
+  flt64  xCalcDistRGB(const uint16* const SamplesRecYCbCr[3], const uint16* const SamplesOrgRGB[3], const int32 DistArea, const int32V2 ValidDistSize);
   
   void   xOptQuantPicRGB(int16* OptCoeffsQuantScanV[], const int16* CoeffsQuantScanV[], const xPicP* PictureRGB) { xOptQuantHuffPicRGB(OptCoeffsQuantScanV, CoeffsQuantScanV, PictureRGB); }
 

@@ -465,6 +465,12 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
     const int32 MCU_InPic_ResV = m_CmpHeight[(int32)eCmp::LM] - MCU_InPic_PosV; // from starting_to_edge y
     const int32 MCU_InPic_ResH = m_CmpWidth[(int32)eCmp::LM] - MCU_InPic_PosH; // from starting_to_edge x
 
+    // Actual MCU dimensions within the picture boundaries
+    const int32V2 ValidMCUSize(
+        xMin(MCU_Width, MCU_InPic_ResH),
+        xMin(MCU_Height, MCU_InPic_ResV)
+    );
+
 
     // Original RGB samples stored in contiguous 8x8 blocks
     PMBB_ALIGN_JPEG_BLK uint16 SamplesOrgRGBBuffer[3][xJPEG_Constants::c_MaxMCU_Area];
@@ -565,14 +571,16 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
         eCmp::CB,
         CoeffsQuantScanBlockV[(int32)eCmp::CB],
 		0, // Single Cb block per MCU
-        LastDC_Cb
+        LastDC_Cb,
+        ValidMCUSize
     };
 
     const xCmpCandtParams Params_Cr{
         eCmp::CR,
         CoeffsQuantScanBlockV[(int32)eCmp::CR],
         0, // Single Cr block per MCU
-        LastDC_Cr
+        LastDC_Cr,
+        ValidMCUSize
     };
 
     // Full-resolution reconstruction buffers in 8x8 block order
@@ -624,7 +632,8 @@ void xAdvancedEncoder::xOptQuantHuffMCURGB(int16* OptCoeffsQuantScanV[], const i
             eCmp::LM,
             CoeffsQuantScanY,
             YBlockInMCU,
-            LastDC_Y
+            LastDC_Y,
+            ValidMCUSize
          };
 
         xOptQuantHuffTestCandtsBlockRGB(
@@ -740,8 +749,25 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
     uint16* const TmpSamplesTestedBlock = SamplesRecYCbCr[(int32)Params.Cmp] + BlockOffset;
 
     // Luma affects one 8x8 block, while chroma affects the entire MCU
-    const int32 NumYBlocks = m_SampFactorHor[(int32)eCmp::LM] * m_SampFactorVer[(int32)eCmp::LM];
+    const int32 SampHorY = m_SampFactorHor[(int32)eCmp::LM];
+    const int32 SampVerY = m_SampFactorVer[(int32)eCmp::LM];
+
+    const int32 NumYBlocks = SampHorY * SampVerY;
     const int32 DistArea = Params.Cmp == eCmp::LM ? c_BA : NumYBlocks * c_BA;
+
+    // Actual distortion area within the picture boundaries
+    int32V2 ValidDistSize = Params.ValidMCUSize;
+
+    if (Params.Cmp == eCmp::LM)
+    {
+        const int32 BlockPosH = (Params.BlockIdxInMCU % SampHorY) * c_BS;
+        const int32 BlockPosV = (Params.BlockIdxInMCU / SampHorY) * c_BS;
+
+        const int32 ValidWidth = xMax(0, xMin(c_BS, Params.ValidMCUSize.getX() - BlockPosH));
+        const int32 ValidHeight = xMax(0, xMin(c_BS, Params.ValidMCUSize.getY() - BlockPosV));
+
+        ValidDistSize = int32V2(ValidWidth, ValidHeight);
+    }
 
     // Reconstructed samples of the affected area
     const uint16* const DistRecYCbCr[3] =
@@ -760,7 +786,7 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
     };
 
     // Initial RD cost based on weighted RGB distortion and estimated YCbCr bits
-    const flt64 InitialDist = xCalcDistRGB(DistRecYCbCr, DistOrgRGB, DistArea);
+    const flt64 InitialDist = xCalcDistRGB(DistRecYCbCr, DistOrgRGB, DistArea, ValidDistSize);
     flt64  BestCost = InitialDist + m_LambdaRGB * (flt64)InitialBits;
 
     // Working copy of quantized coefficients for candidate evaluation
@@ -783,7 +809,7 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
                 TmpCoeffsQuantScan[i] = Candidate;
                 const int32  CurrBits = BitsDC + m_EntropyHuffEst.EstimateBlockAC(TmpCoeffsQuantScan, EntropyIdAC);
                 xInvProcessRGB(TmpSamplesTestedBlock, TmpCoeffsQuantScan, Quantizer, Params.Cmp);
-                const flt64 CurrDist = xCalcDistRGB(DistRecYCbCr, DistOrgRGB, DistArea);
+                const flt64 CurrDist = xCalcDistRGB(DistRecYCbCr, DistOrgRGB, DistArea, ValidDistSize);
                 const flt64 CurrCost = CurrDist + m_LambdaRGB * (flt64)CurrBits;
 
                 if (CurrCost < BestCost)
@@ -811,8 +837,11 @@ void xAdvancedEncoder::xOptQuantHuffTestCandtsBlockRGB(int16* OptCoeffQuantScan,
 }
 
 
-flt64 xAdvancedEncoder::xCalcDistRGB(const uint16* const SamplesRecYCbCr[3], const uint16* const SamplesOrgRGB[3], const int32 DistArea)
+flt64 xAdvancedEncoder::xCalcDistRGB(const uint16* const SamplesRecYCbCr[3], const uint16* const SamplesOrgRGB[3], const int32 DistArea, const int32V2 ValidDistSize)
 {
+    // Skip distortion calculation for blocks outside the picture
+    if (ValidDistSize.getX() == 0 || ValidDistSize.getY() == 0){ return 0.0; }
+
     // Reconstructed full-resolution YCbCr samples of the affected area
     const uint16* Y = SamplesRecYCbCr[(int32)eCmp::LM];
     const uint16* Cb = SamplesRecYCbCr[(int32)eCmp::CB];
@@ -828,15 +857,50 @@ flt64 xAdvancedEncoder::xCalcDistRGB(const uint16* const SamplesRecYCbCr[3], con
 
     const uint16* SamplesRecRGB[3] = { RecR, RecG, RecB };
 
-    // Calculate SSD for each RGB component and weighted sum of RGB component distortions
+
+    // Check whether the distortion area is fully inside the picture
+    const bool FullArea = ValidDistSize.getX() * ValidDistSize.getY() == DistArea;
+
+    const int32 SampHorY = m_SampFactorHor[(int32)eCmp::LM];
+    const int32 NumBlocks = DistArea / c_BA;
+
+
+    // Calculate weighted RGB distortion
     flt64 DistRGB = 0.0;
     for (int32 CmpIdx = 0; CmpIdx < m_NumOfComponents; CmpIdx++)
     {
-        const uint64 Dist = xDistortion::CalcSSD(
-            SamplesOrgRGB[CmpIdx],
-            SamplesRecRGB[CmpIdx],
-            DistArea,
-            m_BitDepth);
+        uint64 Dist = 0;
+
+        if (FullArea)
+        {
+            Dist = xDistortion::CalcSSD(
+                SamplesOrgRGB[CmpIdx],
+                SamplesRecRGB[CmpIdx],
+                DistArea,
+                m_BitDepth);
+        }
+        else
+        {
+            // Exclude padded samples from distortion calculation
+            for (int32 BlockIdx = 0; BlockIdx < NumBlocks; BlockIdx++)
+            {
+                const int32 BlockOffset = BlockIdx * c_BA;
+                const int32 BlockPosH = (BlockIdx % SampHorY) * c_BS;
+                const int32 BlockPosV = (BlockIdx / SampHorY) * c_BS;
+
+                const int32 ValidWidth = xMin(c_BS, ValidDistSize.getX() - BlockPosH);
+                const int32 ValidHeight = xMin(c_BS, ValidDistSize.getY() - BlockPosV);
+
+                if (ValidWidth <= 0 || ValidHeight <= 0){ continue; }
+
+                Dist += xDistortion::CalcSSD(
+                    SamplesOrgRGB[CmpIdx] + BlockOffset,
+                    SamplesRecRGB[CmpIdx] + BlockOffset,
+                    c_BS, c_BS,
+                    ValidWidth, ValidHeight,
+                    m_BitDepth);
+            }
+        }
 
         DistRGB += m_WeightsRGB[CmpIdx] * (flt64)Dist;
     }
